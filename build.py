@@ -89,8 +89,8 @@ def getPluginSubfolders():
     for subfolder in os.listdir(cwd):
         subfolderPath = os.path.join(cwd, subfolder)
         if os.path.isdir(subfolderPath):
-            # Filter out our special development folders like .build and .tx
-            if not subfolder.startswith('.'):
+            # Filter out our special development folders like .build, .tx and tests
+            if not subfolder.startswith('.') and subfolder != 'tests':
                 folders.append(subfolder)
     return folders
 
