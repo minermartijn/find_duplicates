@@ -857,8 +857,8 @@ msgid ""
 msgstr "当前重复项分组已不存在。无法执行此操作。"
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "正在显示 {0} 中的第# {0} 个重复项分组，条件为 {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "正在显示 {1} 中的第# {0} 个重复项分组，条件为 {2}"
 
 #: duplicates.py:827
 msgid ""

@@ -873,7 +873,7 @@ msgid ""
 msgstr "現在の重複グループは既に存在しません。この操作は実行できません。"
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
 msgstr "{2} の残りの重複グループ {1} 件中 {0} 件目を表示"
 
 #: duplicates.py:827

@@ -938,8 +938,8 @@ msgstr ""
 "åtgärden."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Visar #{0} av {0} återstående dubblettgrupper för {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Visar #{0} av {1} återstående dubblettgrupper för {2}"
 
 #: duplicates.py:827
 msgid ""

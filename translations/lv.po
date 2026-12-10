@@ -920,8 +920,8 @@ msgid ""
 msgstr "Šī dublikātu grupa vairs nepastāv. Jūs nevarat veikt šo darbību."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Tiek rādītas #{0}. no {0} atlikušajām dublētajām grupām {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Tiek rādītas #{0}. no {1} atlikušajām dublētajām grupām {2}"
 
 #: duplicates.py:827
 msgid ""

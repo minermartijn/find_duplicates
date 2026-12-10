@@ -16,11 +16,11 @@ class ActionFindDuplicates(InterfaceActionBase):
     The reason for having two classes is that it allows the command line
     calibre utilities to run without needing to load the GUI libraries.
     '''
-    name                    = 'Find Duplicates'
+    name                    = 'Find Duplicates Plus'
     description             = 'Find possible duplicate books based on their metadata'
     supported_platforms     = ['windows', 'osx', 'linux']
-    author                  = 'Grant Drake'
-    version                 = (1, 10, 11)
+    author                  = 'Grant Drake, minermartijn'
+    version                 = (2, 0, 0)
     minimum_calibre_version = (2, 0, 0)
 
     #: This field defines the GUI plugin class that contains all the code

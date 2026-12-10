@@ -927,8 +927,8 @@ msgstr ""
 "Geçerli eşleşen grup artık mevcut değil. Bu eylemi gerçekleştiremezsiniz."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "{0} için kalan {0} yinelenen gruptan #{0} tanesi gösteriliyor"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "{2} için kalan {1} yinelenen gruptan #{0} tanesi gösteriliyor"
 
 #: duplicates.py:827
 msgid ""

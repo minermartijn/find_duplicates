@@ -21,7 +21,7 @@ For original documentation, see the [upstream Wiki](https://github.com/kiwidude6
 
 ```bash
 python3 build.py
-calibre-customize -a "Find Duplicates.zip"
+calibre-customize -a "Find Duplicates Plus.zip"
 ```
 
 ## Upstream Credits

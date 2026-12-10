@@ -945,7 +945,7 @@ msgstr ""
 "toimintoa."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
 msgstr ""
 "Näytetään #{0} / {0} jäljellä olevista päällekkäisistä ryhmistä {0}:lle."
 

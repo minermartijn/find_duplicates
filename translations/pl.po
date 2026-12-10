@@ -954,8 +954,8 @@ msgid ""
 msgstr "Zduplikowana grupa już nie istnieje. Nie możesz wykonać tej akcji."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Wyświetlam #{0} z {0} pozostałych zduplikowanych grup dla {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Wyświetlam #{0} z {1} pozostałych zduplikowanych grup dla {2}"
 
 #: duplicates.py:827
 msgid ""

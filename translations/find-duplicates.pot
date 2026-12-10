@@ -716,7 +716,7 @@ msgid "The current duplicate group no longer exists. You cannot perform this act
 msgstr ""
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
 msgstr ""
 
 #: duplicates.py:827

@@ -911,8 +911,8 @@ msgid ""
 msgstr "المجموعة المكررة الحالية لم تعد موجودة. لا يمكنك تنفيذ هذا الإجراء."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "عرض # {0} من {0} مجموعات التكرار المتبقية لـ {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "عرض # {0} من {1} مجموعات التكرار المتبقية لـ {2}"
 
 #: duplicates.py:827
 msgid ""

@@ -887,7 +887,7 @@ msgid ""
 msgstr "the 현재 중복 group 없음 longer exists. you 할 수 없음 perform this 동작."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
 msgstr "showing #__p0__ 의 __p1__ remaining 중복 그룹 에 대한 __p2__"
 
 #: duplicates.py:827

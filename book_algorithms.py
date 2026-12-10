@@ -15,7 +15,10 @@ from calibre import prints
 from calibre.constants import DEBUG
 
 from calibre_plugins.find_duplicates.matching import (authors_to_list, similar_title_match,
-                                get_author_algorithm_fn, get_title_algorithm_fn)
+                                get_author_algorithm_fn, get_title_algorithm_fn,
+                                clean_dup_groups, normalize_isbn)
+from calibre_plugins.find_duplicates.smart_matching import (normalize_title_smart,
+                                normalize_author_tokens, score_book_pair, UnionFind)
 
 try:
     load_translations()
@@ -42,16 +45,25 @@ class AlgorithmBase(object):
     def duplicate_search_mode(self):
         return DUPLICATE_SEARCH_FOR_BOOK
 
-    def run_duplicate_check(self, sort_groups_by_title=True, include_languages=False):
+    def run_duplicate_check(self, sort_groups_by_title=True, include_languages=False,
+                            book_ids=None, progress_callback=None, abort_event=None):
         '''
-        The entry point for running the algorithm
+        The entry point for running the algorithm.
+        book_ids, progress_callback and abort_event may be supplied by a
+        background worker so the algorithm does not touch Qt/GUI widgets.
         '''
-        book_ids = self.get_book_ids_to_consider()
+        if book_ids is None:
+            book_ids = self.get_book_ids_to_consider()
         start = time.time()
 
         # Get our map of potential duplicate candidates
-        self.gui.status_bar.showMessage(_('Analysing {0} books for duplicates').format(len(book_ids)))
-        candidates_map = self.find_candidates(book_ids, include_languages)
+        if progress_callback is None and self.gui is not None:
+            self.gui.status_bar.showMessage(_('Analysing {0} books for duplicates').format(len(book_ids)))
+        candidates_map = self.find_candidates(
+            book_ids, include_languages,
+            progress_callback=progress_callback, abort_event=abort_event)
+        if abort_event is not None and abort_event.is_set():
+            return {}, {}
 
         # Perform a quick pass through removing all groups with < 2 members
         self.shrink_candidates_map(candidates_map)
@@ -77,13 +89,19 @@ class AlgorithmBase(object):
         book_ids = list(map(self.model.id, rows))
         return book_ids
 
-    def find_candidates(self, book_ids, include_languages=False):
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
         '''
         Default implementation will iterate across the book ids to consider
         and call find_candidate. Return a dictionary of candidates.
         '''
         candidates_map = defaultdict(set)
-        for book_id in book_ids:
+        total = len(book_ids)
+        for idx, book_id in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                break
+            if progress_callback is not None and (idx & 255) == 0:
+                progress_callback(idx, total)
             self.find_candidate(book_id, candidates_map, include_languages)
         return candidates_map
 
@@ -125,20 +143,7 @@ class AlgorithmBase(object):
         return books_for_group_map, groups_for_book_map
 
     def clean_dup_groups(self, candidates_map):
-        '''
-        Given a dictionary of sets, convert into a list of sets removing any sets
-        that are subsets of other sets.
-        '''
-        res = [set(d) for d in list(candidates_map.values())]
-        res.sort(key=lambda x: len(x))
-        candidates_list = []
-        for i,a in enumerate(res):
-            for b in res[i+1:]:
-                if a.issubset(b):
-                    break
-            else:
-                candidates_list.append(a)
-        return candidates_list
+        return clean_dup_groups(candidates_map)
 
     def get_book_ids_for_candidate_group(self, candidate_group):
         '''
@@ -156,7 +161,7 @@ class AlgorithmBase(object):
             skeys = sorted(candidates_map.keys())
         else:
             skeys = sorted(list(candidates_map.keys()),
-                       key=lambda ckey: '%04d%s' % (len(candidates_map[ckey]), ckey),
+                       key=lambda ckey: (len(candidates_map[ckey]), ckey),
                        reverse=True)
         return OrderedDict([(key, candidates_map[key]) for key in skeys])
 
@@ -222,13 +227,57 @@ class IdentifierAlgorithm(AlgorithmBase):
         Override base function as we will only consider books that have an identifier
         rather than every book in the library.
         '''
+        if self.identifier_type == '__any__':
+            return self.db.data.search_getting_ids('identifiers:True', self.db.data.search_restriction)
         return self.db.data.search_getting_ids('identifier:'+self.identifier_type+':True', self.db.data.search_restriction)
+
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
+        if not hasattr(self.db, 'new_api'):
+            return super(IdentifierAlgorithm, self).find_candidates(
+                book_ids, include_languages, progress_callback, abort_event)
+        candidates_map = defaultdict(set)
+        idents_by_book = self.db.new_api.all_field_for('identifiers', book_ids, default_value={})
+        id_type = self.identifier_type
+        is_any = id_type == '__any__'
+        is_isbn = id_type.lower() == 'isbn'
+        total = len(book_ids)
+        for idx, book_id in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                break
+            if progress_callback is not None and (idx & 511) == 0:
+                progress_callback(idx, total)
+            book_idents = idents_by_book.get(book_id, {})
+            if is_any:
+                for k, val in book_idents.items():
+                    if not val:
+                        continue
+                    kl = str(k).lower()
+                    norm_val = normalize_isbn(val) if kl == 'isbn' else str(val).strip().lower()
+                    if norm_val:
+                        candidates_map[(kl, norm_val)].add(book_id)
+            else:
+                identifier = book_idents.get(id_type, '')
+                if identifier:
+                    norm_val = normalize_isbn(identifier) if is_isbn else identifier
+                    candidates_map[norm_val].add(book_id)
+        return candidates_map
 
     def find_candidate(self, book_id, candidates_map, include_languages=False):
         identifiers = self.db.get_identifiers(book_id, index_is_id=True)
+        if self.identifier_type == '__any__':
+            for k, val in identifiers.items():
+                if not val:
+                    continue
+                kl = str(k).lower()
+                norm_val = normalize_isbn(val) if kl == 'isbn' else str(val).strip().lower()
+                if norm_val:
+                    candidates_map[(kl, norm_val)].add(book_id)
+            return
         identifier = identifiers.get(self.identifier_type, '')
         if identifier:
-            candidates_map[identifier].add(book_id)
+            norm_val = normalize_isbn(identifier) if self.identifier_type.lower() == 'isbn' else identifier
+            candidates_map[norm_val].add(book_id)
 
     def sort_candidate_groups(self, candidates_map, by_title=True):
         '''
@@ -260,7 +309,8 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         '''
         return self.db.data.search_getting_ids('formats:True', self.db.data.search_restriction)
 
-    def find_candidates(self, book_ids, include_languages=False):
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
         '''
         Override the default implementation so we can do multiple passes as a more
         efficient approach to finding binary duplicates.
@@ -268,7 +318,12 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         # Our first pass will be to find all books that have an identical file size
         candidates_size_map = defaultdict(set)
         formats_count = 0
-        for book_id in book_ids:
+        total_books = len(book_ids)
+        for idx, book_id in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (idx & 255) == 0:
+                progress_callback(idx, total_books * 2)
             formats_count += self._find_candidate_by_file_size(book_id, candidates_size_map)
 
         # Perform a quick pass through removing all groups with < 2 members
@@ -280,10 +335,16 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         candidates_map = defaultdict(set)
         hash_map = self.db.get_all_custom_book_data('find_duplicates', default={})
         result_hash_map = {}
-        for size, size_group in list(candidates_size_map.items()):
+        total_groups = len(candidates_size_map)
+        for idx, (size, size_group) in enumerate(list(candidates_size_map.items())):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (idx & 15) == 0:
+                progress_callback(total_books + int((idx / max(1, total_groups)) * total_books), total_books * 2)
             for book_id, fmt, mtime in size_group:
                 self._find_candidate_by_hash(book_id, fmt, mtime, size, candidates_map, hash_map, result_hash_map)
-        self.db.add_multiple_custom_book_data('find_duplicates', result_hash_map)
+        if result_hash_map:
+            self.db.add_multiple_custom_book_data('find_duplicates', result_hash_map)
         return candidates_map
 
     def _find_candidate_by_file_size(self, book_id, candidates_map):
@@ -340,21 +401,63 @@ class TitleAuthorAlgorithm(AlgorithmBase):
         self._title_eval = title_eval
         self._author_eval = author_eval
 
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
+        if not hasattr(self.db, 'new_api'):
+            return super(TitleAuthorAlgorithm, self).find_candidates(
+                book_ids, include_languages, progress_callback, abort_event)
+        api = self.db.new_api
+        titles = api.all_field_for('title', book_ids, default_value='')
+        authors_by_book = api.all_field_for('authors', book_ids, default_value=()) if self._author_eval else None
+        langs_by_book = api.all_field_for('languages', book_ids, default_value=()) if include_languages else None
+        candidates_map = defaultdict(set)
+        author_cache = {}
+        total = len(book_ids)
+        title_eval = self._title_eval
+        author_eval = self._author_eval
+        for idx, book_id in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                break
+            if progress_callback is not None and (idx & 511) == 0:
+                progress_callback(idx, total)
+            lang = ','.join(langs_by_book.get(book_id, ())) if langs_by_book is not None else ''
+            title_hash = title_eval(titles.get(book_id, '') or '')
+            if author_eval is not None:
+                authors = authors_by_book.get(book_id, ())
+                if authors:
+                    for author in authors:
+                        cached = author_cache.get(author)
+                        if cached is None:
+                            cached = author_eval(author)
+                            author_cache[author] = cached
+                        author_hash, rev_author_hash = cached
+                        candidates_map[(title_hash, author_hash, lang)].add(book_id)
+                        if rev_author_hash and rev_author_hash != author_hash:
+                            candidates_map[(title_hash, rev_author_hash, lang)].add(book_id)
+                    continue
+            candidates_map[(title_hash, '', lang)].add(book_id)
+        return candidates_map
+
     def find_candidate(self, book_id, candidates_map, include_languages=False):
-        lang = None
+        '''
+        Candidate keys are tuples of (title_hash, author_hash, languages) so that
+        the parts can never run into each other: concatenating the strings would
+        make title 'ab' + author 'cd' collide with title 'abc' + author 'd'.
+        '''
+        lang = ''
         if include_languages:
-            lang = self.db.languages(book_id, index_is_id=True)
-        title_hash = self._title_eval(self.db.title(book_id, index_is_id=True), lang)
+            lang = self.db.languages(book_id, index_is_id=True) or ''
+        title_hash = self._title_eval(self.db.title(book_id, index_is_id=True))
         if self._author_eval:
             authors = authors_to_list(self.db, book_id)
             if authors:
                 for author in authors:
                     author_hash, rev_author_hash = self._author_eval(author)
-                    candidates_map[title_hash+author_hash].add(book_id)
+                    candidates_map[(title_hash, author_hash, lang)].add(book_id)
                     if rev_author_hash and rev_author_hash != author_hash:
-                        candidates_map[title_hash+rev_author_hash].add(book_id)
+                        candidates_map[(title_hash, rev_author_hash, lang)].add(book_id)
                 return
-        candidates_map[title_hash].add(book_id)
+        candidates_map[(title_hash, '', lang)].add(book_id)
 
 
 class AuthorOnlyAlgorithm(AlgorithmBase):
@@ -369,6 +472,36 @@ class AuthorOnlyAlgorithm(AlgorithmBase):
 
     def duplicate_search_mode(self):
         return DUPLICATE_SEARCH_FOR_AUTHOR
+
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
+        if not hasattr(self.db, 'new_api'):
+            return super(AuthorOnlyAlgorithm, self).find_candidates(
+                book_ids, include_languages, progress_callback, abort_event)
+        authors_by_book = self.db.new_api.all_field_for('authors', book_ids, default_value=())
+        candidates_map = defaultdict(set)
+        author_cache = {}
+        total = len(book_ids)
+        author_eval = self._author_eval
+        for idx, book_id in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                break
+            if progress_callback is not None and (idx & 511) == 0:
+                progress_callback(idx, total)
+            authors = authors_by_book.get(book_id, ())
+            if not authors:
+                continue
+            for author in authors:
+                self.author_bookids_map[author].add(book_id)
+                cached = author_cache.get(author)
+                if cached is None:
+                    cached = author_eval(author)
+                    author_cache[author] = cached
+                author_hash, rev_author_hash = cached
+                candidates_map[author_hash].add(author)
+                if rev_author_hash and rev_author_hash != author_hash:
+                    candidates_map[rev_author_hash].add(author)
+        return candidates_map
 
     def find_candidate(self, book_id, candidates_map, include_languages=False):
         '''
@@ -406,19 +539,176 @@ class AuthorOnlyAlgorithm(AlgorithmBase):
         return sorted(list(book_ids))
 
 
+class SmartDuplicateAlgorithm(AlgorithmBase):
+    '''
+    Multi-signal similarity matching with blocking, ISBN normalisation,
+    series/volume guards, and Union-Find clustering.
+    Records per-group confidence scores and match reasons.
+    '''
+    def __init__(self, gui, db, book_exemptions_map, threshold=0.85):
+        AlgorithmBase.__init__(self, gui, db, exemptions_map=book_exemptions_map)
+        self.threshold = float(threshold)
+        self._component_meta = {}
+        self.group_confidence_map = {}
+        self.group_reasons_map = {}
+
+    def _load_book_records(self, book_ids):
+        records = {}
+        if hasattr(self.db, 'new_api'):
+            api = self.db.new_api
+            titles = api.all_field_for('title', book_ids, default_value='')
+            authors = api.all_field_for('authors', book_ids, default_value=())
+            idents = api.all_field_for('identifiers', book_ids, default_value={})
+            series = api.all_field_for('series', book_ids, default_value='')
+            sidx = api.all_field_for('series_index', book_ids, default_value=None)
+            langs = api.all_field_for('languages', book_ids, default_value=())
+            for bid in book_ids:
+                records[bid] = {
+                    'title': titles.get(bid, '') or '',
+                    'authors': authors.get(bid, ()) or (),
+                    'identifiers': idents.get(bid, {}) or {},
+                    'series': series.get(bid, '') or '',
+                    'series_index': sidx.get(bid),
+                    'languages': langs.get(bid, ()) or (),
+                }
+        else:
+            for bid in book_ids:
+                records[bid] = {
+                    'title': self.db.title(bid, index_is_id=True) or '',
+                    'authors': authors_to_list(self.db, bid),
+                    'identifiers': self.db.get_identifiers(bid, index_is_id=True) or {},
+                    'series': self.db.series(bid, index_is_id=True) or '',
+                    'series_index': self.db.series_index(bid, index_is_id=True),
+                    'languages': (self.db.languages(bid, index_is_id=True) or '').split(','),
+                }
+        return records
+
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
+        records = self._load_book_records(book_ids)
+        blocks = defaultdict(list)
+        total = len(book_ids)
+
+        for idx, bid in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (idx & 511) == 0:
+                progress_callback(idx, total * 2)
+            rec = records[bid]
+            title = rec['title']
+            sim_t = similar_title_match(title)
+            if sim_t:
+                blocks[('t', sim_t)].append(bid)
+            norm_t = normalize_title_smart(title)
+            if norm_t:
+                words = sorted(set(norm_t.split()))
+                if words:
+                    blocks[('tok', tuple(words[:2]))].append(bid)
+                for author in rec['authors']:
+                    au_toks = normalize_author_tokens(author)
+                    if au_toks:
+                        blocks[('au', au_toks[-1], norm_t[0])].append(bid)
+            for id_type, id_val in rec['identifiers'].items():
+                if not id_val:
+                    continue
+                kl = str(id_type).lower()
+                nval = normalize_isbn(id_val) if kl == 'isbn' else str(id_val).strip().lower()
+                if nval:
+                    blocks[('id', kl, nval)].append(bid)
+
+        uf = UnionFind()
+        pair_scores = {}
+        seen_pairs = set()
+        block_items = [b for b in blocks.values() if len(b) > 1]
+        total_blocks = max(1, len(block_items))
+
+        for b_idx, bucket in enumerate(block_items):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (b_idx & 63) == 0:
+                progress_callback(total + int((b_idx / total_blocks) * total), total * 2)
+            if len(bucket) > 250:
+                continue
+            n = len(bucket)
+            for i in range(n):
+                a = bucket[i]
+                for j in range(i + 1, n):
+                    b = bucket[j]
+                    pair = (a, b) if a < b else (b, a)
+                    if pair in seen_pairs:
+                        continue
+                    seen_pairs.add(pair)
+                    score, reasons = score_book_pair(records[a], records[b], include_languages)
+                    if score >= self.threshold:
+                        uf.union(a, b)
+                        pair_scores[pair] = (score, reasons)
+
+        clusters = defaultdict(set)
+        for bid in uf.parent:
+            clusters[uf.find(bid)].add(bid)
+
+        cluster_scores = defaultdict(list)
+        cluster_reasons = {}
+        for (a, b), (score, reasons) in pair_scores.items():
+            root = uf.find(a)
+            cluster_scores[root].append(score)
+            if root not in cluster_reasons and reasons:
+                cluster_reasons[root] = reasons
+
+        candidates_map = defaultdict(set)
+        self._component_meta = {}
+        for root, members in clusters.items():
+            if len(members) < 2:
+                continue
+            rep = min(members)
+            key = '%s_%d' % (normalize_title_smart(records[rep]['title']) or '', rep)
+            candidates_map[key] = members
+            scores = cluster_scores.get(root, [self.threshold])
+            self._component_meta[frozenset(members)] = (
+                sum(scores) / len(scores),
+                cluster_reasons.get(root, []),
+            )
+        return candidates_map
+
+    def convert_candidates_to_groups(self, candidates_map):
+        books_for_group_map, groups_for_book_map = AlgorithmBase.convert_candidates_to_groups(self, candidates_map)
+        self.group_confidence_map = {}
+        self.group_reasons_map = {}
+        for group_id, book_ids in books_for_group_map.items():
+            bset = frozenset(book_ids)
+            meta = self._component_meta.get(bset)
+            if meta is None:
+                # Partitioned by exemptions; match any superset component
+                for comp_set, comp_meta in self._component_meta.items():
+                    if bset.issubset(comp_set):
+                        meta = comp_meta
+                        break
+            if meta is not None:
+                self.group_confidence_map[group_id] = meta[0]
+                self.group_reasons_map[group_id] = meta[1]
+        return books_for_group_map, groups_for_book_map
+
+
 # --------------------------------------------------------------
 #           Find Duplicates Book Algorithm Factory
 # --------------------------------------------------------------
 
 
-def create_algorithm(gui, db, search_type, identifier_type, title_match, author_match, bex_map, aex_map):
+def create_algorithm(gui, db, search_type, identifier_type, title_match, author_match, bex_map, aex_map,
+                     smart_threshold=0.85):
     '''
     Our factory responsible for returning the appropriate algorithm
     based on the permutation of title/author matching desired.
     Returns a tuple of the algorithm and a summary description
     '''
-    if search_type == 'identifier':
-        display_identifier = identifier_type if len(identifier_type) <+ 50 else identifier_type[0:47]+'...'
+    if search_type == 'smart':
+        return SmartDuplicateAlgorithm(gui, db, bex_map, threshold=smart_threshold), \
+                    _('smart similarity ({0}%)').format(int(round(smart_threshold * 100)))
+    elif search_type == 'identifier':
+        if identifier_type == '__any__':
+            return IdentifierAlgorithm(gui, db, bex_map, identifier_type), \
+                        _('matching any identifier')
+        display_identifier = identifier_type if len(identifier_type) <= 50 else identifier_type[0:47]+'...'
         return IdentifierAlgorithm(gui, db, bex_map, identifier_type), \
                     _("matching '{0}' identifier").format(display_identifier)
     elif search_type == 'binary':

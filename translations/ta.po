@@ -928,8 +928,8 @@ msgid ""
 msgstr "தற்போதைய நகல் குழு இனி இல்லை. இந்த செயலை நீங்கள் செய்ய முடியாது."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "{0} க்கான {0} மீதமுள்ள நகல் குழுக்களின் #{0} ஐக் காட்டுகிறது"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "{2} க்கான {1} மீதமுள்ள நகல் குழுக்களின் #{0} ஐக் காட்டுகிறது"
 
 #: duplicates.py:827
 msgid ""

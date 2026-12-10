@@ -926,8 +926,8 @@ msgstr ""
 "Aktuálna skupina duplikátov už neexistuje. Túto akciu nemožno vykonať."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Zobrazuje sa #{0} z {0} zostávajúcich skupín duplikátov pre {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Zobrazuje sa #{0} z {1} zostávajúcich skupín duplikátov pre {2}"
 
 #: duplicates.py:827
 msgid ""

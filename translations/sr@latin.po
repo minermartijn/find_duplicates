@@ -926,8 +926,8 @@ msgstr ""
 "Trenutna grupa duplikata više ne postoji. Ne možete izvršiti ovu radnju."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Prikazivanje #{0} od {0} preostalih grupa duplikata za {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Prikazivanje #{0} od {1} preostalih grupa duplikata za {2}"
 
 #: duplicates.py:827
 msgid ""

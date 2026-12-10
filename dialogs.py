@@ -46,7 +46,26 @@ try:
 except NameError:
     pass
 
-SEARCH_TYPES = ['titleauthor', 'binary', 'identifier']
+SEARCH_TYPES = ['titleauthor', 'smart', 'binary', 'identifier']
+LIBRARY_SEARCH_TYPES = ['titleauthor', 'binary', 'identifier']
+
+SMART_DESC = _('<b>Smart similarity search</b><br/>'
+              '- Scores candidate pairs using normalised titles, initials-aware authors, '
+              'normalised ISBN-10/ISBN-13 and other identifiers.<br/>'
+              '- Automatically prevents merging different volumes in a series (e.g. Book 1 vs Book 2).<br/>'
+              '- Adjust the similarity threshold below to control strictness (85% recommended).')
+
+
+def quote_search_value(value):
+    '''
+    Escape a value for use inside a double-quoted calibre search expression
+    so that names containing " or \\ do not break the query.
+    '''
+    return value.replace('\\', '\\\\').replace('"', '\\"')
+
+
+def books_count_text(text, count):
+    return ngettext('{0} ({1} book)', '{0} ({1} books)', count).format(text, count)
 
 IDENTIFIER_DESC = _('<b>Book duplicate search</b><br/>'
               '- Find groups of books which have an identical identifier '
@@ -132,7 +151,7 @@ class HistoryLineEditWithDeleteDropDownEventFilter(QObject):
 
 class ListComboBox(QComboBox):
 
-    def __init__(self, parent, values, selected_value=None):
+    def __init__(self, parent, values, selected_value=None, display_overrides=None):
         QComboBox.__init__(self, parent)
         self.setMaximumWidth(200)
         # Some books have terrible quality "identifiers" on them which have very long "names"
@@ -140,7 +159,8 @@ class ListComboBox(QComboBox):
         # This can force the combobox to display crazily wide values
         # Lets restrict everything to 50 characters with an ellipses in the display values.
         self.raw_values = values
-        self.display_values = [self._truncate(x) for x in values]
+        overrides = display_overrides or {}
+        self.display_values = [overrides[x] if x in overrides else self._truncate(x) for x in values]
         if selected_value is not None:
             self.populate_combo(selected_value)
 
@@ -185,7 +205,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         search_type_group_box.setLayout(search_type_group_box_layout)
         self.search_type_button_group = QButtonGroup(self)
         self.search_type_button_group.buttonClicked.connect(self._search_type_radio_clicked)
-        for row, text in enumerate([_('Title/Author'), _('Binary Compare'), _('Identifier')]):
+        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Binary Compare'), _('Identifier')]):
             rdo = QRadioButton(text, self)
             rdo.row = row
             self.search_type_button_group.addButton(rdo)
@@ -193,9 +213,26 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
             search_type_group_box_layout.addWidget(rdo)
         layout.addSpacing(5)
 
-        self.identifier_types = sorted(gui.current_db.get_all_identifier_types())
-        self.identifier_combo = ListComboBox(self, self.identifier_types)
-        search_type_group_box_layout.insertWidget(3, self.identifier_combo)
+        self.identifier_types = ['__any__'] + sorted(gui.current_db.get_all_identifier_types())
+        self.identifier_combo = ListComboBox(
+            self,
+            self.identifier_types,
+            display_overrides={'__any__': _('<Any identifier>')},
+        )
+        search_type_group_box_layout.insertWidget(4, self.identifier_combo)
+
+        self.smart_options_group = QGroupBox(_('Smart Similarity Options'), self)
+        smart_layout = QHBoxLayout()
+        self.smart_options_group.setLayout(smart_layout)
+        smart_label = QLabel(_('Minimum similarity threshold (%):'), self)
+        self.smart_threshold_spin = QSpinBox(self)
+        self.smart_threshold_spin.setRange(60, 100)
+        self.smart_threshold_spin.setSuffix('%')
+        self.smart_threshold_spin.setToolTip(_('Higher values require closer matches and produce fewer false positives'))
+        smart_layout.addWidget(smart_label)
+        smart_layout.addWidget(self.smart_threshold_spin)
+        smart_layout.addStretch(1)
+        layout.addWidget(self.smart_options_group)
 
         match_layout = QHBoxLayout()
         layout.addLayout(match_layout)
@@ -290,7 +327,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         self.identifier_combo.populate_combo(self.identifier_type)
         self.title_match = cfg.plugin_prefs.get(cfg.KEY_TITLE_MATCH, 'identical')
         self.author_match  = cfg.plugin_prefs.get(cfg.KEY_AUTHOR_MATCH, 'identical')
-        search_type_idx = SEARCH_TYPES.index(self.search_type)
+        search_type_idx = LIBRARY_SEARCH_TYPES.index(self.search_type) if self.search_type in LIBRARY_SEARCH_TYPES else 0
         self.search_type_button_group.button(search_type_idx).setChecked(True)
         title_idx = list(TITLE_DESCS.keys()).index(self.title_match)
         self.title_button_group.button(title_idx).setChecked(True)
@@ -300,6 +337,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
 
         self.title_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_TITLE_SOUNDEX, 6))
         self.author_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8))
+        self.smart_threshold_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85))
 
         show_all_groups = cfg.plugin_prefs.get(cfg.KEY_SHOW_ALL_GROUPS, True)
         self.show_all_button.setChecked(show_all_groups)
@@ -318,7 +356,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
 
     def _search_type_radio_clicked(self, button):
         idx = button.row
-        self.search_type = SEARCH_TYPES[idx]
+        self.search_type = LIBRARY_SEARCH_TYPES[idx]
         self._update_description()
 
     def _title_radio_clicked(self, button):
@@ -332,12 +370,15 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         self._update_description()
 
     def _update_description(self):
+        self.smart_options_group.setVisible(self.search_type == 'smart')
         if self.search_type == 'titleauthor':
             self._enable_title_author_options(enabled=True)
             desc = TITLE_DESCS[self.title_match].format(AUTHOR_DESCS[self.author_match])
         else:
             self._enable_title_author_options(enabled=False)
-            if self.search_type == 'identifier':
+            if self.search_type == 'smart':
+                desc = SMART_DESC
+            elif self.search_type == 'identifier':
                 desc = IDENTIFIER_DESC
             else: # self.search_type == 'binary':
                 desc = BINARY_DESC
@@ -383,6 +424,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         cfg.plugin_prefs[cfg.KEY_AUTHOR_SOUNDEX] = int(str(self.author_soundex_spin.value()))
         cfg.plugin_prefs[cfg.KEY_INCLUDE_LANGUAGES] = self.include_languages_checkbox.isChecked()
         cfg.plugin_prefs[cfg.KEY_AUTO_DELETE_BINARY_DUPS] = self.auto_delete_binary_dups_checkbox.isChecked()
+        cfg.plugin_prefs[cfg.KEY_SMART_THRESHOLD] = int(self.smart_threshold_spin.value())
         self.accept()
     
     def _is_valid_to_continue(self):
@@ -402,7 +444,7 @@ class BookExemptionsTableWidget(QTableWidget):
         self.clear()
         self.setAlternatingRowColors(True)
         self.setRowCount(len(books))
-        header_labels = ['Remove', 'Title', 'Author', 'Series', 'Tags', 'Date']
+        header_labels = [_('Remove'), _('Title'), _('Author'), _('Series'), _('Tags'), _('Date')]
         self.setColumnCount(len(header_labels))
         self.setHorizontalHeaderLabels(header_labels)
         self.verticalHeader().setDefaultSectionSize(24)
@@ -464,7 +506,7 @@ class AuthorExemptionsTableWidget(QTableWidget):
         self.clear()
         self.setAlternatingRowColors(True)
         self.setRowCount(len(authors))
-        header_labels = ['Remove', 'Author']
+        header_labels = [_('Remove'), _('Author')]
         self.setColumnCount(len(header_labels))
         self.setHorizontalHeaderLabels(header_labels)
         self.horizontalHeader().setStretchLastSection(True)
@@ -801,7 +843,7 @@ class FindVariationsDialog(SizePersistedDialog):
         for item_id in list(self.variations_map.keys()):
             desc = self.item_map[item_id]
             descs.append(desc)
-            lw = QListWidgetItem('%s (%d books)'%(desc,self.count_map[item_id]))
+            lw = QListWidgetItem(books_count_text(desc, self.count_map[item_id]))
             lw.setData(Qt.UserRole, item_id)
             lw.setIcon(self.item_icon)
             lw.setSizeHint(QSize(0, self.DEFAULT_ROW_HEIGHT))
@@ -829,7 +871,7 @@ class FindVariationsDialog(SizePersistedDialog):
         item_id, _text = self._decode_list_item(ilw)
         for variation_id in self.variations_map[item_id]:
             if variation_id in self.item_map:
-                lw = QListWidgetItem('%s (%d books)'%(self.item_map[variation_id],self.count_map[variation_id]))
+                lw = QListWidgetItem(books_count_text(self.item_map[variation_id], self.count_map[variation_id]))
                 lw.setData(Qt.UserRole, variation_id)
                 lw.setIcon(self.item_icon)
                 lw.setSizeHint(QSize(0, self.DEFAULT_ROW_HEIGHT))
@@ -861,11 +903,11 @@ class FindVariationsDialog(SizePersistedDialog):
             self.gui.search.clear()
             return
         item_id, text = self._decode_list_item(ilw)
-        query = self.search_pattern % text
+        query = self.search_pattern % quote_search_value(text)
         for var_lw in self.variations_list.selectedItems():
             variation_id, variation_text = self._decode_list_item(var_lw)
             if variation_id in self.item_map:
-                query = query + ' or ' + self.search_pattern % variation_text
+                query = query + ' or ' + self.search_pattern % quote_search_value(variation_text)
         self.gui.search.set_search_string(query)
 
     def _on_show_books_checkbox_changed(self, is_checked):
@@ -873,12 +915,16 @@ class FindVariationsDialog(SizePersistedDialog):
             self._search_in_gui()
 
     def _on_item_option_toggled(self, is_checked):
+        # Each radio button emits toggled() when switching, once for the button
+        # being unchecked and once for the newly checked one. Only react to the latter.
+        if not is_checked:
+            return
         if self.opt_authors.isChecked():
             self.item_type = 'Authors'
             icon_name = 'user_profile.png'
             self.search_pattern='authors:"=%s"'
             self.soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8))
-        if self.opt_publishers.isChecked():
+        elif self.opt_publishers.isChecked():
             self.item_type = 'Publisher'
             icon_name = 'publisher.png'
             self.search_pattern='publisher:"=%s"'
@@ -966,7 +1012,8 @@ class FindVariationsDialog(SizePersistedDialog):
                     del self.variations_map[rename_item_id]
                     del self.item_map[rename_item_id]
                     del self.count_map[rename_item_id]
-                    self.combo_items.remove(rename_item_text)
+                    if rename_item_text in self.combo_items:
+                        self.combo_items.remove(rename_item_text)
             # Make sure we remove the actual selected item even if it has unresolved matches
             if item_id in self.variations_map:
                 del self.variations_map[item_id]
@@ -1101,7 +1148,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
         search_type_group_box.setLayout(search_type_group_box_layout)
         self.search_type_button_group = QButtonGroup(self)
         self.search_type_button_group.buttonClicked.connect(self._search_type_radio_clicked)
-        for row, text in enumerate([_('Title/Author'), _('Binary Compare'), _('Identifier')]):
+        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Binary Compare'), _('Identifier')]):
             rdo = QRadioButton(text, self)
             rdo.row = row
             self.search_type_button_group.addButton(rdo)
@@ -1109,9 +1156,26 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
             search_type_group_box_layout.addWidget(rdo)
         layout.addSpacing(5)
 
-        self.identifier_types = sorted(gui.current_db.get_all_identifier_types())
-        self.identifier_combo = ListComboBox(self, self.identifier_types)
-        search_type_group_box_layout.insertWidget(3, self.identifier_combo)
+        self.identifier_types = ['__any__'] + sorted(gui.current_db.get_all_identifier_types())
+        self.identifier_combo = ListComboBox(
+            self,
+            self.identifier_types,
+            display_overrides={'__any__': _('<Any identifier>')},
+        )
+        search_type_group_box_layout.insertWidget(4, self.identifier_combo)
+
+        self.smart_options_group = QGroupBox(_('Smart Similarity Options'), self)
+        smart_layout = QHBoxLayout()
+        self.smart_options_group.setLayout(smart_layout)
+        smart_label = QLabel(_('Minimum similarity threshold (%):'), self)
+        self.smart_threshold_spin = QSpinBox(self)
+        self.smart_threshold_spin.setRange(60, 100)
+        self.smart_threshold_spin.setSuffix('%')
+        self.smart_threshold_spin.setToolTip(_('Higher values require closer matches and produce fewer false positives'))
+        smart_layout.addWidget(smart_label)
+        smart_layout.addWidget(self.smart_threshold_spin)
+        smart_layout.addStretch(1)
+        layout.addWidget(self.smart_options_group)
 
         match_layout = QHBoxLayout()
         layout.addLayout(match_layout)
@@ -1187,7 +1251,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
         self.identifier_combo.populate_combo(self.identifier_type)
         self.title_match = cfg.plugin_prefs.get(cfg.KEY_TITLE_MATCH, 'identical')
         self.author_match  = cfg.plugin_prefs.get(cfg.KEY_AUTHOR_MATCH, 'identical')
-        search_type_idx = SEARCH_TYPES.index(self.search_type)
+        search_type_idx = LIBRARY_SEARCH_TYPES.index(self.search_type) if self.search_type in LIBRARY_SEARCH_TYPES else 0
         self.search_type_button_group.button(search_type_idx).setChecked(True)
         title_idx = list(LIBRARY_TITLE_DESCS.keys()).index(self.title_match)
         self.title_button_group.button(title_idx).setChecked(True)
@@ -1197,6 +1261,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
 
         self.title_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_TITLE_SOUNDEX, 6))
         self.author_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8))
+        self.smart_threshold_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85))
         include_languages = cfg.plugin_prefs.get(cfg.KEY_INCLUDE_LANGUAGES, False)
         self.include_languages_checkbox.setChecked(include_languages)
         display_results = cfg.plugin_prefs.get(cfg.KEY_DISPLAY_LIBRARY_RESULTS, True)
@@ -1216,7 +1281,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
 
     def _search_type_radio_clicked(self, button):
         idx = button.row
-        self.search_type = SEARCH_TYPES[idx]
+        self.search_type = LIBRARY_SEARCH_TYPES[idx]
         self._update_description()
 
     def _title_radio_clicked(self, button):

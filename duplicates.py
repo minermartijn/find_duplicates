@@ -3,12 +3,13 @@ from __future__ import unicode_literals, division, absolute_import, print_functi
 __license__   = 'GPL v3'
 __copyright__ = '2011, Grant Drake'
 
+import threading
 from collections import defaultdict, deque, OrderedDict
 
 try:
-    from qt.core import QApplication, Qt
+    from qt.core import QApplication, Qt, QThread, pyqtSignal, QProgressDialog, QEventLoop
 except ImportError:
-    from PyQt5.Qt import QApplication, Qt
+    from PyQt5.Qt import QApplication, Qt, QThread, pyqtSignal, QProgressDialog, QEventLoop
 
 from calibre import prints
 from calibre.constants import DEBUG
@@ -30,6 +31,35 @@ try:
     load_translations()
 except NameError:
     pass
+
+
+class _DuplicateSearchWorker(QThread):
+    progress = pyqtSignal(int, int)
+    completed = pyqtSignal(object, object, object)
+
+    def __init__(self, algorithm, sort_groups_by_title, include_languages, book_ids, abort_event):
+        QThread.__init__(self)
+        self.algorithm = algorithm
+        self.sort_groups_by_title = sort_groups_by_title
+        self.include_languages = include_languages
+        self.book_ids = book_ids
+        self.abort_event = abort_event
+
+    def run(self):
+        try:
+            bfg_map, gfb_map = self.algorithm.run_duplicate_check(
+                self.sort_groups_by_title,
+                self.include_languages,
+                book_ids=self.book_ids,
+                progress_callback=self._emit_progress,
+                abort_event=self.abort_event,
+            )
+            self.completed.emit(bfg_map, gfb_map, None)
+        except Exception as err:
+            self.completed.emit({}, {}, err)
+
+    def _emit_progress(self, done, total):
+        self.progress.emit(done, total)
 
 
 class ExemptionMap(defaultdict):
@@ -157,6 +187,8 @@ class DuplicateFinder(FinderBase):
         self._is_duplicate_exemptions_changed = False
         self._books_for_group_map = None
         self._groups_for_book_map = None
+        self._group_confidence_map = {}
+        self._group_reasons_map = {}
         self._authors_for_group_map = None
         self._is_group_changed = False
         self._group_ids_queue = None
@@ -186,15 +218,62 @@ class DuplicateFinder(FinderBase):
         include_languages = cfg.plugin_prefs.get(cfg.KEY_INCLUDE_LANGUAGES, False)
         self._is_show_all_duplicates_mode = cfg.plugin_prefs.get(cfg.KEY_SHOW_ALL_GROUPS, True)
         auto_delete_binary_dups = cfg.plugin_prefs.get(cfg.KEY_AUTO_DELETE_BINARY_DUPS, False)
+        smart_threshold = cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85) / 100.0
 
         algorithm, self._algorithm_text = create_algorithm(self.gui, self.db,
                         search_type, identifier_type, title_match, author_match,
-                        self._book_exemptions_map, self._author_exemptions_map)
+                        self._book_exemptions_map, self._author_exemptions_map,
+                        smart_threshold=smart_threshold)
         self._duplicate_search_mode = algorithm.duplicate_search_mode()
 
+        book_ids = algorithm.get_book_ids_to_consider()
+        abort_event = threading.Event()
+        progress = QProgressDialog(
+            _('Analysing {0} books for duplicates...').format(len(book_ids)),
+            _('Cancel'),
+            0,
+            max(1, len(book_ids)),
+            self.gui,
+        )
+        progress.setWindowTitle(_('Find Duplicates'))
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(350)
+        progress.canceled.connect(abort_event.set)
 
-        bfg_map, gfb_map = algorithm.run_duplicate_check(sort_groups_by_title, include_languages)
-        
+        result_holder = {}
+        loop = QEventLoop(self.gui)
+        worker = _DuplicateSearchWorker(
+            algorithm, sort_groups_by_title, include_languages, book_ids, abort_event)
+
+        def _on_progress(done, total):
+            if progress.maximum() != max(1, total):
+                progress.setMaximum(max(1, total))
+            progress.setValue(min(done, max(1, total)))
+
+        def _on_completed(bfg_map, gfb_map, err):
+            result_holder['bfg'] = bfg_map
+            result_holder['gfb'] = gfb_map
+            result_holder['err'] = err
+            loop.quit()
+
+        worker.progress.connect(_on_progress)
+        worker.completed.connect(_on_completed)
+        worker.start()
+        loop.exec_()
+        worker.wait()
+        progress.close()
+
+        if result_holder.get('err') is not None:
+            raise result_holder['err']
+        if abort_event.is_set():
+            self.gui.status_bar.showMessage(_('Duplicate search cancelled'), 3000)
+            return
+
+        bfg_map = result_holder.get('bfg', {})
+        gfb_map = result_holder.get('gfb', {})
+        self._group_confidence_map = getattr(algorithm, 'group_confidence_map', {})
+        self._group_reasons_map = getattr(algorithm, 'group_reasons_map', {})
+
         if search_type == 'binary' and auto_delete_binary_dups:
             self._delete_binary_duplicate_formats(bfg_map)
 
@@ -370,6 +449,14 @@ class DuplicateFinder(FinderBase):
                 show=True, show_copy_button=False)
             return False
         return True
+
+    def mark_group_as_exempt_by_id(self, group_id):
+        if group_id not in (self._books_for_group_map or {}):
+            return
+        self._mark_group_ids_as_exemptions([group_id])
+        self._remove_duplicate_group(group_id)
+        if self._current_group_id == group_id:
+            self._current_group_id = None
 
     def mark_current_group_as_duplicate_exemptions(self):
         '''
@@ -717,7 +804,9 @@ class DuplicateFinder(FinderBase):
 
         remaining_group_ids = list(sorted(self._books_for_group_map.keys()))
         position = remaining_group_ids.index(group_id) + 1
-        msg = _('Showing #{0} of {0} remaining duplicate groups for {0}').format(position, len(remaining_group_ids), self._algorithm_text)
+        msg = _('Showing #{0} of {1} remaining duplicate groups for {2}').format(position, len(remaining_group_ids), self._algorithm_text)
+        if group_id in self._group_confidence_map:
+            msg += ' (%d%%)' % int(round(self._group_confidence_map[group_id] * 100))
         self.gui.status_bar.showMessage(msg)
 
     def _refresh_exemption_display_mode(self, marked):
@@ -763,6 +852,7 @@ class DuplicateFinder(FinderBase):
         if DEBUG:
             prints('Automatically removing binary format duplicates')
         hash_map = self.db.get_all_custom_book_data('find_duplicates', default={})
+        to_delete = []
         for books_list in list(books_for_group_map.values()):
             # Determine the oldest book format in this group
             earliest_book_id = books_list[0]
@@ -774,18 +864,35 @@ class DuplicateFinder(FinderBase):
                     earliest_date = book_date
             other_book_ids = [book_id for book_id in books_list if book_id != earliest_book_id]
 
-            book_map = hash_map[earliest_book_id]
+            book_map = hash_map.get(earliest_book_id, {})
             # Now iterate through the formats for this oldest book
             for fmt, info in list(book_map.items()):
                 for other_book_id in other_book_ids:
-                    other_book_map = hash_map[other_book_id]
+                    other_book_map = hash_map.get(other_book_id, {})
                     if fmt not in other_book_map:
                         continue
                     other_info = other_book_map[fmt]
                     if info['size'] == other_info['size'] and info['sha'] == other_info['sha']:
-                        if DEBUG:
-                            prints('Removing duplicate format: %s from book: %d'%(fmt, other_book_id))
-                        self.db.remove_format(other_book_id, fmt, index_is_id=True, notify=False)
+                        to_delete.append((other_book_id, fmt))
+
+        if not to_delete:
+            return
+        msg = '<p>' + ngettext(
+            'Are you sure you want to delete {0} binary duplicate format, keeping the oldest book record?',
+            'Are you sure you want to delete {0} binary duplicate formats, keeping the oldest book record for each?',
+            len(to_delete)).format(len(to_delete)) + '</p>'
+        if not confirm(msg, 'find_duplicates_auto_delete_binary', self.gui,
+                       title=_('Confirm delete duplicate formats')):
+            return
+
+        affected_ids = set()
+        for other_book_id, fmt in to_delete:
+            if DEBUG:
+                prints('Removing duplicate format: %s from book: %d' % (fmt, other_book_id))
+            self.db.remove_format(other_book_id, fmt, index_is_id=True, notify=False)
+            affected_ids.add(other_book_id)
+        if affected_ids:
+            self.db.notify('metadata', list(affected_ids))
 
 
 class CrossLibraryDuplicateFinder(FinderBase):
@@ -798,12 +905,10 @@ class CrossLibraryDuplicateFinder(FinderBase):
         library_config = cfg.get_library_config(self.db)
         self.library_path = library_config[cfg.KEY_LAST_LIBRARY_COMPARE]
         from calibre.library import db as DB
-        self.target_db = DB(self.library_path, read_only=True)
-
         self.search_type = cfg.plugin_prefs.get(cfg.KEY_SEARCH_TYPE, 'titleauthor')
         self.identifier_type = cfg.plugin_prefs.get(cfg.KEY_IDENTIFIER_TYPE, 'isbn')
         self.title_match = cfg.plugin_prefs.get(cfg.KEY_TITLE_MATCH, 'identical')
-        self.author_match  = cfg.plugin_prefs.get(cfg.KEY_AUTHOR_MATCH, 'identical')
+        self.author_match = cfg.plugin_prefs.get(cfg.KEY_AUTHOR_MATCH, 'identical')
         title_soundex_length = cfg.plugin_prefs.get(cfg.KEY_TITLE_SOUNDEX, 6)
         author_soundex_length = cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8)
         set_title_soundex_length(title_soundex_length)
@@ -811,22 +916,25 @@ class CrossLibraryDuplicateFinder(FinderBase):
         self.include_languages = cfg.plugin_prefs.get(cfg.KEY_INCLUDE_LANGUAGES, False)
         self.display_results = cfg.plugin_prefs.get(cfg.KEY_DISPLAY_LIBRARY_RESULTS, True)
 
-        # We will re-use the elements of the same basic algorithm code, but
-        # only by calling specific functions to control what gets executed
-        # since the approach for comparing all books in one library with another
-        # significantly differs. Also of course book exemptions will not apply.
-
+        self.target_db = None
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
+            self.target_db = DB(self.library_path, read_only=True)
             message = self._do_comparison()
         finally:
+            if self.target_db is not None:
+                try:
+                    self.target_db.close()
+                except Exception:
+                    pass
+                self.target_db = None
             QApplication.restoreOverrideCursor()
-        self.gui.status_bar.showMessage('Duplicate search completed', 3000)
+        self.gui.status_bar.showMessage(_('Duplicate search completed'), 3000)
         txt = self.log.plain_text
         if txt:
             txt = _('Results of {0} comparison:\n    Source library: {1}\n    Target library: {2}\n\n{3}').format(
                     self.algorithm_text, self.db.library_path, self.library_path, txt)
-        d = SummaryMessageBox(self.gui, 'Library Duplicates', message, det_msg=txt)
+        d = SummaryMessageBox(self.gui, _('Library Duplicates'), message, det_msg=txt)
         d.exec_()
 
     def clear_all_book_marks(self):
@@ -834,7 +942,16 @@ class CrossLibraryDuplicateFinder(FinderBase):
         Different behavior where we will clear only our specific marker, leaving any others
         '''
         db = self.gui.current_db
-        marked_ids = {k:v for k,v in db.data.marked_ids.items() if v != 'library_duplicate'}
+        marked_ids = {}
+        for k, v in db.data.marked_ids.items():
+            if v == 'library_duplicate':
+                continue
+            if isinstance(v, str) and 'library_duplicate' in v.split(','):
+                remaining = [part for part in v.split(',') if part != 'library_duplicate']
+                if remaining:
+                    marked_ids[k] = ','.join(remaining)
+            else:
+                marked_ids[k] = v
         db.set_marked_ids(marked_ids)
 
     def _get_book_display_info(self, db, book_id, include_author=True, include_formats=True,
@@ -906,9 +1023,13 @@ class CrossLibraryDuplicateFinder(FinderBase):
         if duplicates_count > 0:
             msg += "<br/><br/>" + _("Click 'Show details' to see the results.")
             if self.display_results and duplicate_book_ids is not None:
-                marked_ids = {}
+                marked_ids = dict(self.gui.current_db.data.marked_ids)
                 for book_id in duplicate_book_ids:
-                    marked_ids[book_id] = 'library_duplicate'
+                    existing = marked_ids.get(book_id, '')
+                    if not existing:
+                        marked_ids[book_id] = 'library_duplicate'
+                    elif not isinstance(existing, str) or 'library_duplicate' not in existing.split(','):
+                        marked_ids[book_id] = '%s,library_duplicate' % existing
                 self.gui.current_db.set_marked_ids(marked_ids)
                 self.apply_restriction_if_different('marked:library_duplicate')
 
@@ -971,7 +1092,7 @@ class CrossLibraryDuplicateFinder(FinderBase):
                     break
             return book_format
 
-        self.gui.status_bar.showMessage('Analysing binary duplicates...', 0)
+        self.gui.status_bar.showMessage(_('Analysing binary duplicates...'), 0)
         from calibre_plugins.find_duplicates.book_algorithms import BinaryCompareAlgorithm
         target_algorithm = BinaryCompareAlgorithm(self.gui, self.target_db, None)
         # We can't just run the algorithm against the target database because its
@@ -992,14 +1113,35 @@ class CrossLibraryDuplicateFinder(FinderBase):
         target_candidates_size_map = shrink_map(target_candidates_size_map, local_candidates_size_map)
         local_candidates_size_map = shrink_map(local_candidates_size_map, target_candidates_size_map)
 
-        # Next compute file hashes for the target database candidates
+        # Next compute file hashes for the target database candidates.
+        # Read any hashes already persisted in the target library plus any cached
+        # in our source library prefs (since target_db is read-only and cannot be written).
         target_hash_map = self.target_db.get_all_custom_book_data('find_duplicates', default={})
+        target_cache_key = 'target_hash_cache_' + str(self.target_db.library_id)
+        raw_source_cache = self.db.prefs.get_namespaced(cfg.PREFS_NAMESPACE, target_cache_key, {})
+        for book_id_str, fmt_map in raw_source_cache.items():
+            try:
+                bid = int(book_id_str)
+            except (TypeError, ValueError):
+                continue
+            if bid not in target_hash_map:
+                target_hash_map[bid] = dict(fmt_map)
+            else:
+                merged = dict(fmt_map)
+                merged.update(target_hash_map[bid])
+                target_hash_map[bid] = merged
+
         target_result_hash_map = {}
         target_candidates_map = defaultdict(set)
         for size, size_group in list(target_candidates_size_map.items()):
             for book_id, fmt, mtime in size_group:
                 target_algorithm._find_candidate_by_hash(book_id, fmt, mtime, size, target_candidates_map, target_hash_map, target_result_hash_map)
-        self.target_db.add_multiple_custom_book_data('find_duplicates', target_result_hash_map)
+
+        if target_result_hash_map:
+            updated_cache = dict(raw_source_cache)
+            for bid, fmt_map in target_result_hash_map.items():
+                updated_cache[str(bid)] = fmt_map
+            self.db.prefs.set_namespaced(cfg.PREFS_NAMESPACE, target_cache_key, updated_cache)
 
         # Now compute file hashes the current database candidates (just to get the hashes)
         local_hash_map = self.db.get_all_custom_book_data('find_duplicates', default={})

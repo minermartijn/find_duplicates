@@ -27,13 +27,14 @@ from calibre_plugins.find_duplicates.common_menus import unregister_menu_actions
 from calibre_plugins.find_duplicates.dialogs import (FindBookDuplicatesDialog, FindVariationsDialog,
                                 FindLibraryDuplicatesDialog, ManageExemptionsDialog)
 from calibre_plugins.find_duplicates.duplicates import DuplicateFinder, CrossLibraryDuplicateFinder
+from calibre_plugins.find_duplicates.review_dialog import ReviewDuplicatesDialog
 
 try:
     load_translations()
 except NameError:
     pass
 
-HELP_URL = 'https://github.com/kiwidude68/calibre_plugins/wiki/Find-Duplicates'
+HELP_URL = 'https://github.com/minermartijn/find_duplicates/issues'
 
 PLUGIN_ICONS = ['images/find_duplicates.png',
                 'images/next_result.png', 'images/previous_result.png']
@@ -72,6 +73,7 @@ class FindDuplicatesAction(InterfaceAction):
     def library_changed(self, db):
         # We need to reset our duplicate finder after switching libraries
         self.duplicate_finder = DuplicateFinder(self.gui)
+        self.has_advanced_results = False
         self.update_actions_enabled()
 
     def shutting_down(self):
@@ -100,6 +102,9 @@ class FindDuplicatesAction(InterfaceAction):
         self.previous_group_action = create_menu_action_unique(self, m, _('&Previous result'), image='images/previous_result.png',
                                 tooltip=_('Display the previous duplicate result group'),
                                 triggered=partial(self.show_next_result, forward=False))
+        self.review_groups_action = create_menu_action_unique(self, m, _('&Review && resolve groups')+'...',
+                                tooltip=_('Open side-by-side duplicate review and auto-resolve dialog'),
+                                triggered=self.review_duplicate_groups)
         m.addSeparator()
         self.mark_group_exempt_action = create_menu_action_unique(self, m, _('&Mark current group as exempt'),
                                 tooltip=_('Mark the current group as not duplicates and exempt from future consideration'),
@@ -165,6 +170,7 @@ class FindDuplicatesAction(InterfaceAction):
         has_results = self.duplicate_finder.has_results()
         self.next_group_action.setEnabled(has_results)
         self.previous_group_action.setEnabled(has_results)
+        self.review_groups_action.setEnabled(has_results)
         self.mark_group_exempt_action.setEnabled(has_results)
         self.mark_all_groups_exempt_action.setEnabled(has_results)
         is_showing_exemptions = self.duplicate_finder.is_showing_duplicate_exemptions()
@@ -233,6 +239,18 @@ class FindDuplicatesAction(InterfaceAction):
 
     def show_next_result(self, forward=True):
         self.duplicate_finder.show_next_result(forward)
+        self.update_actions_enabled()
+
+    def review_duplicate_groups(self):
+        if not self.duplicate_finder.has_results():
+            return
+        d = ReviewDuplicatesDialog(self.gui, self.duplicate_finder)
+        d.exec_()
+        self.duplicate_finder._cleanup_deleted_books()
+        if self.duplicate_finder.has_results():
+            self.duplicate_finder.show_next_result(forward=True)
+        else:
+            self.duplicate_finder.clear_duplicates_mode()
         self.update_actions_enabled()
 
     def mark_groups_as_duplicate_exemptions(self, all_groups):

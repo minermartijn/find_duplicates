@@ -9,7 +9,7 @@ from collections import OrderedDict, defaultdict
 from calibre import prints
 from calibre.constants import DEBUG
 
-from calibre_plugins.find_duplicates.matching import get_variation_algorithm_fn, get_field_pairs
+from calibre_plugins.find_duplicates.matching import get_variation_algorithm_fn, get_field_pairs, clean_dup_groups
 
 # --------------------------------------------------------------
 #              Variation Algorithm Class
@@ -113,20 +113,7 @@ class VariationAlgorithm(object):
         return OrderedDict([(key, unsorted_item_map[key]) for key in skeys])
 
     def _clean_dup_groups(self, candidates_map):
-        '''
-        Given a dictionary of sets, convert into a list of sets removing any sets
-        that are subsets of other sets.
-        '''
-        res = [set(d) for d in list(candidates_map.values())]
-        res.sort(key=lambda x: len(x))
-        candidates_list = []
-        for i,a in enumerate(res):
-            for b in res[i+1:]:
-                if a.issubset(b):
-                    break
-            else:
-                candidates_list.append(a)
-        return candidates_list
+        return clean_dup_groups(candidates_map)
 
     def _get_counts_for_candidates(self, matches_for_item_map, item_type):
         all_counts = self.db.get_usage_count_by_id(item_type)
@@ -155,8 +142,9 @@ def run_variation_algorithm(match_type, item_type):
 # For testing, run from command line with this:
 # calibre-debug -e variation_algorithms.py
 if __name__ == '__main__':
-    run_variation_algorithm('similar','author')
+    # item_type must be one of: 'authors', 'series', 'publisher', 'tags'
+    run_variation_algorithm('similar','authors')
     #run_variation_algorithm('similar','series')
     #run_variation_algorithm('similar','publisher')
-    #run_variation_algorithm('similar','tag')
+    #run_variation_algorithm('similar','tags')
 

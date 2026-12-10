@@ -14,7 +14,7 @@ All subfolders of the plugin folder will be included, unless prefixed with '.'
 i.e. .build and .tx will not be included in the zip.
 '''
 
-import os, zipfile, re
+import os, zipfile, re, shutil, subprocess
 from glob import glob
 
 def addFolderToZip(myZipFile,folder,exclude=[]):
@@ -29,8 +29,16 @@ def addFolderToZip(myZipFile,folder,exclude=[]):
         elif os.path.isdir(file):
             addFolderToZip(myZipFile,file,exclude=exclude)
 
+def getPluginImportName():
+    markers = glob('plugin-import-name-*.txt')
+    if markers:
+        return markers[0][len('plugin-import-name-'):-4]
+    return os.path.split(os.getcwd())[1]
+
 def createZipFile(filename,mode,files,exclude=[]):
     myZipFile = zipfile.ZipFile( filename, mode, zipfile.ZIP_STORED ) # Open the zip file for writing
+    pluginName = getPluginImportName()
+    rewrite_targets = {'common_dialogs.py', 'common_menus.py', 'common_widgets.py'}
     excludelist=[]
     for ex in exclude:
         excludelist.extend(glob(ex))
@@ -38,39 +46,42 @@ def createZipFile(filename,mode,files,exclude=[]):
         if file in excludelist:
             continue
         if os.path.isfile(file):
-            (filepath, filename) = os.path.split(file)
-            myZipFile.write(file, filename)
+            (filepath, arcname) = os.path.split(file)
+            if arcname in rewrite_targets:
+                with open(file, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                content = content.replace('from common_', 'from calibre_plugins.' + pluginName + '.common_')
+                myZipFile.writestr(arcname, content.encode('utf-8'))
+            else:
+                myZipFile.write(file, arcname)
         if os.path.isdir(file):
             addFolderToZip(myZipFile,file,exclude=exclude)
     myZipFile.close()
     return (1,filename)
 
-def adjustImportsIfExists(filename, pluginName):
-    '''
-    Replace this:
-        from common_menus import xxx
-    with this:
-        from calibre_plugins.<pluginName>.common_menus import xxx
-    '''
-    if not os.path.exists(filename):
+def compileTranslations():
+    if not os.path.isdir('translations'):
         return
-    with open(filename, 'r') as file:
-        content = file.read()
-        newContent = content.replace('from common_', 'from calibre_plugins.'+pluginName+'.common_')
-    with open(filename, 'w') as file:
-        file.write(newContent)
-
-def adjustCommonImports():
-    # Use plugin-import-name-*.txt if present, else fallback to current folder name
-    markers = glob('plugin-import-name-*.txt')
-    if markers:
-        pluginName = markers[0][len('plugin-import-name-'):-4]
-    else:
-        pluginName = os.path.split(os.getcwd())[1]
-    # Add to this list if additional common files are added with interdependencies between them
-    adjustImportsIfExists('common_dialogs.py', pluginName)
-    adjustImportsIfExists('common_menus.py', pluginName)
-    adjustImportsIfExists('common_widgets.py', pluginName)
+    po_files = sorted(glob('translations/*.po'))
+    if not po_files:
+        return
+    msgfmt_bin = shutil.which('msgfmt')
+    calibre_debug = shutil.which('calibre-debug')
+    if not msgfmt_bin and not calibre_debug:
+        print('WARNING: Neither msgfmt nor calibre-debug found; skipping translation compilation')
+        return
+    for po_path in po_files:
+        mo_path = os.path.splitext(po_path)[0] + '.mo'
+        if msgfmt_bin:
+            subprocess.run([msgfmt_bin, '-o', mo_path, po_path], check=True)
+        else:
+            stem = os.path.splitext(os.path.basename(po_path))[0]
+            subprocess.run(
+                [calibre_debug, '-c', 'from calibre.translations.msgfmt import main; main()', stem],
+                cwd='translations',
+                check=True,
+            )
+    print('Compiled %d translation catalogs' % len(po_files))
 
 def getPluginSubfolders():
     cwd = os.getcwd()
@@ -108,14 +119,13 @@ if __name__=="__main__":
     
     zipFileName = readPluginName()
 
-    adjustCommonImports()
+    compileTranslations()
 
     files = getPluginSubfolders()
     exclude = ['*.pyc','*~','*.xcf','build.py','*.po','*.pot']
     files.extend(glob('*.py'))
     files.extend(glob('*.md'))
     files.extend(glob('*.html'))
-    files.extend(glob('*.cmd'))
     files.extend(glob('plugin-import-name-*.txt'))
 
     createZipFile(zipFileName, "w", files, exclude=exclude)

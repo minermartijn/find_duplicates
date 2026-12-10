@@ -979,8 +979,8 @@ msgstr ""
 "cette action."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Affichage de #{0} sur {0} groupes en double restants pour {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Affichage de #{0} sur {1} groupes en double restants pour {2}"
 
 #: duplicates.py:827
 msgid ""

@@ -944,8 +944,8 @@ msgstr ""
 "Поточної групи дублікатів більше не існує. Ви не можете виконати цю дію."
 
 #: duplicates.py:720
-msgid "Showing #{0} of {0} remaining duplicate groups for {0}"
-msgstr "Показуємо {0} з {0} решти груп дублікатів для {0}"
+msgid "Showing #{0} of {1} remaining duplicate groups for {2}"
+msgstr "Показуємо {0} з {1} решти груп дублікатів для {2}"
 
 #: duplicates.py:827
 msgid ""
