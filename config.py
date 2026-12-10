@@ -6,9 +6,9 @@ __copyright__ = '2011, Grant Drake'
 import copy
 
 try:
-    from qt.core import QWidget, QVBoxLayout, QPushButton
+    from qt.core import QWidget, QVBoxLayout, QPushButton, QCheckBox
 except ImportError:
-    from PyQt5.Qt import QWidget, QVBoxLayout, QPushButton
+    from PyQt5.Qt import QWidget, QVBoxLayout, QPushButton, QCheckBox
 
 from calibre.gui2 import dynamic, info_dialog
 from calibre.utils.config import JSONConfig
@@ -46,6 +46,8 @@ KEY_INCLUDE_LANGUAGES = 'includeLanguages'
 KEY_DISPLAY_LIBRARY_RESULTS = 'displayLibraryResults'
 KEY_AUTO_DELETE_BINARY_DUPS = 'autoDeleteBinaryDups'
 KEY_SMART_THRESHOLD = 'smartThreshold'
+KEY_COVER_HAMMING = 'coverHammingDistance'
+KEY_CHECK_ON_IMPORT = 'checkOnImport'
 
 KEY_SHOW_VARIATION_BOOKS = 'showVariationBooks'
 
@@ -155,9 +157,17 @@ class ConfigWidget(QWidget):
                     'View data stored in the library database for this plugin'))
         view_prefs_button.clicked.connect(self.view_prefs)
         layout.addWidget(view_prefs_button)
+
+        self.check_on_import_chk = QCheckBox(_('Check newly added books for duplicates'), self)
+        self.check_on_import_chk.setToolTip(_(
+            'When checked, newly imported books are automatically checked against '
+            'your library for potential duplicates.'))
+        self.check_on_import_chk.setChecked(plugin_prefs.get(KEY_CHECK_ON_IMPORT, False))
+        layout.addWidget(self.check_on_import_chk)
         layout.addStretch(1)
 
     def save_settings(self):
+        plugin_prefs[KEY_CHECK_ON_IMPORT] = self.check_on_import_chk.isChecked()
         # Delete the legacy keyboard setting options as no longer required
         if 'options' in plugin_prefs:
             del plugin_prefs['options']

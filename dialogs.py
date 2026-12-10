@@ -46,7 +46,7 @@ try:
 except NameError:
     pass
 
-SEARCH_TYPES = ['titleauthor', 'smart', 'binary', 'identifier']
+SEARCH_TYPES = ['titleauthor', 'smart', 'cover', 'binary', 'identifier']
 LIBRARY_SEARCH_TYPES = ['titleauthor', 'binary', 'identifier']
 
 SMART_DESC = _('<b>Smart similarity search</b><br/>'
@@ -54,6 +54,12 @@ SMART_DESC = _('<b>Smart similarity search</b><br/>'
               'normalised ISBN-10/ISBN-13 and other identifiers.<br/>'
               '- Automatically prevents merging different volumes in a series (e.g. Book 1 vs Book 2).<br/>'
               '- Adjust the similarity threshold below to control strictness (85% recommended).')
+
+COVER_DESC = _('<b>Cover image duplicate search</b><br/>'
+              '- Computes a 64-bit perceptual difference hash (dHash) of each book cover.<br/>'
+              '- Finds books with identical or visually near-identical covers even when '
+              'titles, authors, and formats differ.<br/>'
+              '- Lower max Hamming distance means stricter visual matching (5 recommended).')
 
 
 def quote_search_value(value):
@@ -205,7 +211,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         search_type_group_box.setLayout(search_type_group_box_layout)
         self.search_type_button_group = QButtonGroup(self)
         self.search_type_button_group.buttonClicked.connect(self._search_type_radio_clicked)
-        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Binary Compare'), _('Identifier')]):
+        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Cover Image'), _('Binary Compare'), _('Identifier')]):
             rdo = QRadioButton(text, self)
             rdo.row = row
             self.search_type_button_group.addButton(rdo)
@@ -219,7 +225,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
             self.identifier_types,
             display_overrides={'__any__': _('<Any identifier>')},
         )
-        search_type_group_box_layout.insertWidget(4, self.identifier_combo)
+        search_type_group_box_layout.insertWidget(5, self.identifier_combo)
 
         self.smart_options_group = QGroupBox(_('Smart Similarity Options'), self)
         smart_layout = QHBoxLayout()
@@ -233,6 +239,18 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         smart_layout.addWidget(self.smart_threshold_spin)
         smart_layout.addStretch(1)
         layout.addWidget(self.smart_options_group)
+
+        self.cover_options_group = QGroupBox(_('Cover Hash Options'), self)
+        cover_layout = QHBoxLayout()
+        self.cover_options_group.setLayout(cover_layout)
+        cover_label = QLabel(_('Maximum Hamming distance (0-16):'), self)
+        self.cover_hamming_spin = QSpinBox(self)
+        self.cover_hamming_spin.setRange(0, 16)
+        self.cover_hamming_spin.setToolTip(_('0 requires exact visual match; 5 allows minor compression/resizing differences'))
+        cover_layout.addWidget(cover_label)
+        cover_layout.addWidget(self.cover_hamming_spin)
+        cover_layout.addStretch(1)
+        layout.addWidget(self.cover_options_group)
 
         match_layout = QHBoxLayout()
         layout.addLayout(match_layout)
@@ -338,6 +356,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         self.title_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_TITLE_SOUNDEX, 6))
         self.author_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8))
         self.smart_threshold_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85))
+        self.cover_hamming_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_COVER_HAMMING, 5))
 
         show_all_groups = cfg.plugin_prefs.get(cfg.KEY_SHOW_ALL_GROUPS, True)
         self.show_all_button.setChecked(show_all_groups)
@@ -371,6 +390,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
 
     def _update_description(self):
         self.smart_options_group.setVisible(self.search_type == 'smart')
+        self.cover_options_group.setVisible(self.search_type == 'cover')
         if self.search_type == 'titleauthor':
             self._enable_title_author_options(enabled=True)
             desc = TITLE_DESCS[self.title_match].format(AUTHOR_DESCS[self.author_match])
@@ -378,6 +398,8 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
             self._enable_title_author_options(enabled=False)
             if self.search_type == 'smart':
                 desc = SMART_DESC
+            elif self.search_type == 'cover':
+                desc = COVER_DESC
             elif self.search_type == 'identifier':
                 desc = IDENTIFIER_DESC
             else: # self.search_type == 'binary':
@@ -425,6 +447,7 @@ class FindBookDuplicatesDialog(SizePersistedDialog):
         cfg.plugin_prefs[cfg.KEY_INCLUDE_LANGUAGES] = self.include_languages_checkbox.isChecked()
         cfg.plugin_prefs[cfg.KEY_AUTO_DELETE_BINARY_DUPS] = self.auto_delete_binary_dups_checkbox.isChecked()
         cfg.plugin_prefs[cfg.KEY_SMART_THRESHOLD] = int(self.smart_threshold_spin.value())
+        cfg.plugin_prefs[cfg.KEY_COVER_HAMMING] = int(self.cover_hamming_spin.value())
         self.accept()
     
     def _is_valid_to_continue(self):
@@ -1148,7 +1171,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
         search_type_group_box.setLayout(search_type_group_box_layout)
         self.search_type_button_group = QButtonGroup(self)
         self.search_type_button_group.buttonClicked.connect(self._search_type_radio_clicked)
-        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Binary Compare'), _('Identifier')]):
+        for row, text in enumerate([_('Title/Author'), _('Smart'), _('Cover Image'), _('Binary Compare'), _('Identifier')]):
             rdo = QRadioButton(text, self)
             rdo.row = row
             self.search_type_button_group.addButton(rdo)
@@ -1162,7 +1185,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
             self.identifier_types,
             display_overrides={'__any__': _('<Any identifier>')},
         )
-        search_type_group_box_layout.insertWidget(4, self.identifier_combo)
+        search_type_group_box_layout.insertWidget(5, self.identifier_combo)
 
         self.smart_options_group = QGroupBox(_('Smart Similarity Options'), self)
         smart_layout = QHBoxLayout()
@@ -1176,6 +1199,18 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
         smart_layout.addWidget(self.smart_threshold_spin)
         smart_layout.addStretch(1)
         layout.addWidget(self.smart_options_group)
+
+        self.cover_options_group = QGroupBox(_('Cover Hash Options'), self)
+        cover_layout = QHBoxLayout()
+        self.cover_options_group.setLayout(cover_layout)
+        cover_label = QLabel(_('Maximum Hamming distance (0-16):'), self)
+        self.cover_hamming_spin = QSpinBox(self)
+        self.cover_hamming_spin.setRange(0, 16)
+        self.cover_hamming_spin.setToolTip(_('0 requires exact visual match; 5 allows minor compression/resizing differences'))
+        cover_layout.addWidget(cover_label)
+        cover_layout.addWidget(self.cover_hamming_spin)
+        cover_layout.addStretch(1)
+        layout.addWidget(self.cover_options_group)
 
         match_layout = QHBoxLayout()
         layout.addLayout(match_layout)
@@ -1262,6 +1297,7 @@ class FindLibraryDuplicatesDialog(SizePersistedDialog):
         self.title_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_TITLE_SOUNDEX, 6))
         self.author_soundex_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_AUTHOR_SOUNDEX, 8))
         self.smart_threshold_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85))
+        self.cover_hamming_spin.setValue(cfg.plugin_prefs.get(cfg.KEY_COVER_HAMMING, 5))
         include_languages = cfg.plugin_prefs.get(cfg.KEY_INCLUDE_LANGUAGES, False)
         self.include_languages_checkbox.setChecked(include_languages)
         display_results = cfg.plugin_prefs.get(cfg.KEY_DISPLAY_LIBRARY_RESULTS, True)

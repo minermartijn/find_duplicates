@@ -219,11 +219,13 @@ class DuplicateFinder(FinderBase):
         self._is_show_all_duplicates_mode = cfg.plugin_prefs.get(cfg.KEY_SHOW_ALL_GROUPS, True)
         auto_delete_binary_dups = cfg.plugin_prefs.get(cfg.KEY_AUTO_DELETE_BINARY_DUPS, False)
         smart_threshold = cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85) / 100.0
+        cover_max_distance = cfg.plugin_prefs.get(cfg.KEY_COVER_HAMMING, 5)
 
         algorithm, self._algorithm_text = create_algorithm(self.gui, self.db,
                         search_type, identifier_type, title_match, author_match,
                         self._book_exemptions_map, self._author_exemptions_map,
-                        smart_threshold=smart_threshold)
+                        smart_threshold=smart_threshold,
+                        cover_max_distance=cover_max_distance)
         self._duplicate_search_mode = algorithm.duplicate_search_mode()
 
         book_ids = algorithm.get_book_ids_to_consider()

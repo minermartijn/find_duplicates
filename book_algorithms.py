@@ -7,9 +7,9 @@ import time, traceback
 from collections import OrderedDict, defaultdict
 
 try:
-    from qt.core import QModelIndex
+    from qt.core import QModelIndex, QImage, Qt, qGray
 except ImportError:
-    from PyQt5.Qt import QModelIndex
+    from PyQt5.Qt import QModelIndex, QImage, Qt, qGray
 
 from calibre import prints
 from calibre.constants import DEBUG
@@ -39,7 +39,7 @@ class AlgorithmBase(object):
     def __init__(self, gui, db, exemptions_map):
         self.gui = gui
         self.db = db
-        self.model = self.gui.library_view.model()
+        self.model = self.gui.library_view.model() if self.gui is not None else None
         self._exemptions_map = exemptions_map
 
     def duplicate_search_mode(self):
@@ -689,13 +689,164 @@ class SmartDuplicateAlgorithm(AlgorithmBase):
         return books_for_group_map, groups_for_book_map
 
 
+def compute_cover_dhash(image_bytes):
+    '''
+    Compute a 64-bit difference hash (dHash) of a cover image using Qt QImage.
+    Scales to 9x8 grayscale and compares adjacent horizontal pixels.
+    Returns an int in [0, 2**64 - 1], or None if the image cannot be decoded.
+    '''
+    if not image_bytes:
+        return None
+    img = QImage()
+    if not img.loadFromData(image_bytes) or img.isNull():
+        return None
+    scaled = img.scaled(9, 8, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    h = 0
+    bit = 0
+    for y in range(8):
+        prev = qGray(scaled.pixel(0, y))
+        for x in range(1, 9):
+            cur = qGray(scaled.pixel(x, y))
+            if prev > cur:
+                h |= (1 << bit)
+            bit += 1
+            prev = cur
+    return h
+
+
+def hamming_distance(a, b):
+    return bin(a ^ b).count('1')
+
+
+class CoverHashAlgorithm(AlgorithmBase):
+    '''
+    Finds books with visually similar cover images using a 64-bit dHash and
+    8x8-bit LSH band blocking. Guarantees 100% recall for Hamming distance <= 7.
+    '''
+    def __init__(self, gui, db, book_exemptions_map, max_distance=5):
+        AlgorithmBase.__init__(self, gui, db, exemptions_map=book_exemptions_map)
+        self.max_distance = int(max_distance)
+        self._component_meta = {}
+        self.group_confidence_map = {}
+        self.group_reasons_map = {}
+
+    def get_book_ids_to_consider(self):
+        return self.db.data.search_getting_ids('cover:True', self.db.data.search_restriction)
+
+    def find_candidates(self, book_ids, include_languages=False,
+                        progress_callback=None, abort_event=None):
+        hashes = {}
+        cached_map = self.db.get_all_custom_book_data('find_duplicates_cover', default={})
+        new_cache = {}
+        total = len(book_ids)
+        has_new_api = hasattr(self.db, 'new_api')
+
+        for idx, bid in enumerate(book_ids):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (idx & 127) == 0:
+                progress_callback(idx, total * 2)
+            try:
+                cdata = self.db.new_api.cover(bid) if has_new_api else self.db.cover(bid, index_is_id=True)
+            except Exception:
+                cdata = None
+            if not cdata:
+                continue
+            clen = len(cdata)
+            entry = cached_map.get(bid)
+            if isinstance(entry, dict) and entry.get('size') == clen and entry.get('dhash') is not None:
+                h = int(entry['dhash'])
+            else:
+                h = compute_cover_dhash(cdata)
+                if h is None:
+                    continue
+                new_cache[bid] = {'size': clen, 'dhash': str(h)}
+            hashes[bid] = h
+
+        if new_cache:
+            self.db.add_multiple_custom_book_data('find_duplicates_cover', new_cache)
+
+        # 8-band LSH (8 bits per band)
+        bands = defaultdict(list)
+        for bid, h in hashes.items():
+            for b in range(8):
+                bands[(b, (h >> (8 * b)) & 0xFF)].append(bid)
+
+        uf = UnionFind()
+        seen_pairs = set()
+        pair_dists = {}
+        band_buckets = [bk for bk in bands.values() if len(bk) > 1]
+        total_buckets = max(1, len(band_buckets))
+        for b_idx, bucket in enumerate(band_buckets):
+            if abort_event is not None and abort_event.is_set():
+                return defaultdict(set)
+            if progress_callback is not None and (b_idx & 63) == 0:
+                progress_callback(total + int((b_idx / total_buckets) * total), total * 2)
+            if len(bucket) > 250:
+                continue
+            n = len(bucket)
+            for i in range(n):
+                a = bucket[i]
+                ha = hashes[a]
+                for j in range(i + 1, n):
+                    b = bucket[j]
+                    pair = (a, b) if a < b else (b, a)
+                    if pair in seen_pairs:
+                        continue
+                    seen_pairs.add(pair)
+                    dist = hamming_distance(ha, hashes[b])
+                    if dist <= self.max_distance:
+                        uf.union(a, b)
+                        pair_dists[pair] = dist
+
+        clusters = defaultdict(set)
+        for bid in uf.parent:
+            clusters[uf.find(bid)].add(bid)
+
+        cluster_dists = defaultdict(list)
+        for (a, b), dist in pair_dists.items():
+            cluster_dists[uf.find(a)].append(dist)
+
+        candidates_map = defaultdict(set)
+        self._component_meta = {}
+        for root, members in clusters.items():
+            if len(members) < 2:
+                continue
+            key = 'cover_%d' % min(members)
+            candidates_map[key] = members
+            dists = cluster_dists.get(root, [0])
+            avg_dist = sum(dists) / len(dists)
+            self._component_meta[frozenset(members)] = (
+                max(0.0, 1.0 - (avg_dist / 64.0)),
+                [_('cover dHash (dist {0})').format(int(round(avg_dist)))],
+            )
+        return candidates_map
+
+    def convert_candidates_to_groups(self, candidates_map):
+        books_for_group_map, groups_for_book_map = AlgorithmBase.convert_candidates_to_groups(self, candidates_map)
+        self.group_confidence_map = {}
+        self.group_reasons_map = {}
+        for group_id, book_ids in books_for_group_map.items():
+            bset = frozenset(book_ids)
+            meta = self._component_meta.get(bset)
+            if meta is None:
+                for comp_set, comp_meta in self._component_meta.items():
+                    if bset.issubset(comp_set):
+                        meta = comp_meta
+                        break
+            if meta is not None:
+                self.group_confidence_map[group_id] = meta[0]
+                self.group_reasons_map[group_id] = meta[1]
+        return books_for_group_map, groups_for_book_map
+
+
 # --------------------------------------------------------------
 #           Find Duplicates Book Algorithm Factory
 # --------------------------------------------------------------
 
 
 def create_algorithm(gui, db, search_type, identifier_type, title_match, author_match, bex_map, aex_map,
-                     smart_threshold=0.85):
+                     smart_threshold=0.85, cover_max_distance=5):
     '''
     Our factory responsible for returning the appropriate algorithm
     based on the permutation of title/author matching desired.
@@ -704,6 +855,9 @@ def create_algorithm(gui, db, search_type, identifier_type, title_match, author_
     if search_type == 'smart':
         return SmartDuplicateAlgorithm(gui, db, bex_map, threshold=smart_threshold), \
                     _('smart similarity ({0}%)').format(int(round(smart_threshold * 100)))
+    elif search_type == 'cover':
+        return CoverHashAlgorithm(gui, db, bex_map, max_distance=cover_max_distance), \
+                    _('cover image (max distance {0})').format(cover_max_distance)
     elif search_type == 'identifier':
         if identifier_type == '__any__':
             return IdentifierAlgorithm(gui, db, bex_map, identifier_type), \

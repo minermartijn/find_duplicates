@@ -67,6 +67,91 @@ class ActionFindDuplicates(InterfaceActionBase):
         if self.actual_plugin_:
             self.actual_plugin_.rebuild_menus()
 
+    def cli_main(self, args):
+        '''
+        Headless CLI entry point:
+            calibre-debug -r "Find Duplicates Plus" -- --library ~/Calibre --mode smart --export dupes.json
+        '''
+        import argparse
+        import csv
+        import json
+        from calibre.library import db as DB
+        from calibre.utils.config import prefs
+        import calibre_plugins.find_duplicates.config as cfg
+        from calibre_plugins.find_duplicates.book_algorithms import create_algorithm
+        from calibre_plugins.find_duplicates.duplicates import ExemptionMap
+
+        parser = argparse.ArgumentParser(prog='Find Duplicates Plus')
+        parser.add_argument('--library', default=prefs['library_path'], help='Path to calibre library')
+        parser.add_argument('--mode', choices=['smart', 'titleauthor', 'identifier', 'binary', 'cover'], default='smart')
+        parser.add_argument('--title-match', choices=['identical', 'similar', 'soundex', 'fuzzy', 'ignore'], default='similar')
+        parser.add_argument('--author-match', choices=['identical', 'similar', 'soundex', 'fuzzy', 'ignore'], default='similar')
+        parser.add_argument('--identifier-type', default='isbn')
+        parser.add_argument('--threshold', type=int, default=85, help='Smart similarity threshold (60-100)')
+        parser.add_argument('--cover-distance', type=int, default=5, help='Cover dHash max Hamming distance (0-16)')
+        parser.add_argument('--include-languages', action='store_true')
+        parser.add_argument('--export', default='', help='Export results to .json or .csv')
+        opts = parser.parse_args(args)
+
+        db = DB(opts.library, read_only=True)
+        try:
+            book_ex, author_ex = cfg.get_exemption_lists(db)
+            alg, alg_desc = create_algorithm(
+                None, db, opts.mode, opts.identifier_type,
+                opts.title_match, opts.author_match,
+                ExemptionMap(book_ex), ExemptionMap(author_ex),
+                smart_threshold=max(0.6, min(1.0, opts.threshold / 100.0)),
+                cover_max_distance=max(0, min(16, opts.cover_distance)),
+            )
+            all_ids = list(db.all_ids())
+            bfg_map, _gfb_map = alg.run_duplicate_check(
+                include_languages=opts.include_languages,
+                book_ids=all_ids,
+            )
+            conf_map = getattr(alg, 'group_confidence_map', {})
+            reasons_map = getattr(alg, 'group_reasons_map', {})
+            print('Find Duplicates Plus (%s): %d duplicate group(s) across %d books' % (
+                alg_desc, len(bfg_map), len(all_ids)))
+
+            if opts.export:
+                if opts.export.lower().endswith('.csv'):
+                    with open(opts.export, 'w', newline='', encoding='utf-8') as f:
+                        writer = csv.writer(f)
+                        writer.writerow(['group_id', 'confidence', 'reasons', 'book_id', 'title', 'authors'])
+                        for gid, bids in sorted(bfg_map.items()):
+                            conf = ('%.0f%%' % (conf_map[gid] * 100)) if gid in conf_map else ''
+                            reasons = '; '.join(reasons_map.get(gid, ()))
+                            for bid in bids:
+                                title = db.title(bid, index_is_id=True) or ''
+                                authors = db.authors(bid, index_is_id=True) or ''
+                                writer.writerow([gid, conf, reasons, bid, title, authors])
+                else:
+                    payload = {
+                        'algorithm': alg_desc,
+                        'library_path': opts.library,
+                        'groups': [
+                            {
+                                'group_id': gid,
+                                'confidence': conf_map.get(gid),
+                                'reasons': reasons_map.get(gid, []),
+                                'books': [
+                                    {
+                                        'id': bid,
+                                        'title': db.title(bid, index_is_id=True) or '',
+                                        'authors': db.authors(bid, index_is_id=True) or '',
+                                    }
+                                    for bid in bids
+                                ],
+                            }
+                            for gid, bids in sorted(bfg_map.items())
+                        ],
+                    }
+                    with open(opts.export, 'w', encoding='utf-8') as f:
+                        json.dump(payload, f, indent=2)
+                print('Exported results to:', opts.export)
+        finally:
+            db.close()
+
 
 # For testing, run from command line with this:
 # calibre-debug -e __init__.py

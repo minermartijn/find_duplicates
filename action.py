@@ -6,9 +6,9 @@ __copyright__ = '2011, Grant Drake'
 from functools import partial
 
 try:
-    from qt.core import QMenu, QToolButton, QApplication, QUrl, Qt
+    from qt.core import QMenu, QToolButton, QApplication, QUrl, Qt, QObject, QTimer, pyqtSignal
 except ImportError:
-    from PyQt5.Qt import QMenu, QToolButton, QApplication, QUrl, Qt
+    from PyQt5.Qt import QMenu, QToolButton, QApplication, QUrl, Qt, QObject, QTimer, pyqtSignal
 
 import json, os
 from datetime import datetime
@@ -24,6 +24,7 @@ from calibre.gui2.dialogs.confirm_delete import confirm
 
 from calibre_plugins.find_duplicates.common_icons import set_plugin_icon_resources, get_icon
 from calibre_plugins.find_duplicates.common_menus import unregister_menu_actions, create_menu_action_unique
+import calibre_plugins.find_duplicates.config as cfg
 from calibre_plugins.find_duplicates.dialogs import (FindBookDuplicatesDialog, FindVariationsDialog,
                                 FindLibraryDuplicatesDialog, ManageExemptionsDialog)
 from calibre_plugins.find_duplicates.duplicates import DuplicateFinder, CrossLibraryDuplicateFinder
@@ -38,6 +39,30 @@ HELP_URL = 'https://github.com/minermartijn/find_duplicates/issues'
 
 PLUGIN_ICONS = ['images/find_duplicates.png',
                 'images/next_result.png', 'images/previous_result.png']
+
+class _ImportCheckBridge(QObject):
+    book_created = pyqtSignal(int)
+
+    def __init__(self, parent, callback):
+        QObject.__init__(self, parent)
+        self._pending_ids = set()
+        self._callback = callback
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(1500)
+        self._timer.timeout.connect(self._flush)
+        self.book_created.connect(self._enqueue)
+
+    def _enqueue(self, book_id):
+        self._pending_ids.add(book_id)
+        self._timer.start()
+
+    def _flush(self):
+        if self._pending_ids:
+            ids = set(self._pending_ids)
+            self._pending_ids.clear()
+            self._callback(ids)
+
 
 class FindDuplicatesAction(InterfaceAction):
 
@@ -66,6 +91,8 @@ class FindDuplicatesAction(InterfaceAction):
         # Delay instantiating our finder as we require access to the library view
         self.duplicate_finder = DuplicateFinder(self.gui)
         self.has_advanced_results = False
+        self._import_bridge = _ImportCheckBridge(self.gui, self._check_imported_books)
+        self._attach_db_listener(self.gui.current_db)
         self.update_actions_enabled()
         self.gui.search.cleared.connect(self.user_has_cleared_search) 
         self.gui.search_restriction.currentIndexChanged.connect(self.user_has_changed_restriction)
@@ -74,7 +101,66 @@ class FindDuplicatesAction(InterfaceAction):
         # We need to reset our duplicate finder after switching libraries
         self.duplicate_finder = DuplicateFinder(self.gui)
         self.has_advanced_results = False
+        self._attach_db_listener(db)
         self.update_actions_enabled()
+
+    def _attach_db_listener(self, db):
+        if db is not None and hasattr(db, 'new_api') and hasattr(db.new_api, 'add_listener'):
+            db.new_api.add_listener(self._on_db_event)
+
+    def _on_db_event(self, event_type, library_id, event_data):
+        if not cfg.plugin_prefs.get(cfg.KEY_CHECK_ON_IMPORT, False):
+            return
+        try:
+            from calibre.db.listeners import EventType
+            if event_type == EventType.book_created and event_data:
+                self._import_bridge.book_created.emit(int(event_data))
+        except Exception:
+            pass
+
+    def _check_imported_books(self, imported_ids):
+        if not cfg.plugin_prefs.get(cfg.KEY_CHECK_ON_IMPORT, False):
+            return
+        db = self.gui.current_db
+        valid_ids = {bid for bid in imported_ids if db.data.has_id(bid)}
+        if not valid_ids:
+            return
+        from calibre_plugins.find_duplicates.book_algorithms import SmartDuplicateAlgorithm
+        threshold = cfg.plugin_prefs.get(cfg.KEY_SMART_THRESHOLD, 85) / 100.0
+        alg = SmartDuplicateAlgorithm(self.gui, db, self.duplicate_finder._book_exemptions_map, threshold=threshold)
+        all_ids = list(db.all_ids())
+        bfg_map, _gfb = alg.run_duplicate_check(book_ids=all_ids)
+        matching_groups = {
+            gid: bids for gid, bids in bfg_map.items()
+            if any(bid in valid_ids for bid in bids)
+        }
+        if not matching_groups:
+            return
+        if confirm(
+            '<p>' + ngettext(
+                '{0} duplicate group involving newly added book(s) was detected. Open Review Duplicates now?',
+                '{0} duplicate groups involving newly added book(s) were detected. Open Review Duplicates now?',
+                len(matching_groups),
+            ).format(len(matching_groups)) + '</p>',
+            'find_duplicates_import_detected',
+            self.gui,
+            title=_('Potential Duplicates Detected'),
+        ):
+            new_gfb = {}
+            for gid, bids in matching_groups.items():
+                for bid in bids:
+                    new_gfb.setdefault(bid, set()).add(gid)
+            self.duplicate_finder._books_for_group_map = matching_groups
+            self.duplicate_finder._groups_for_book_map = new_gfb
+            self.duplicate_finder._group_confidence_map = {
+                gid: alg.group_confidence_map[gid]
+                for gid in matching_groups if gid in alg.group_confidence_map
+            }
+            self.duplicate_finder._group_reasons_map = {
+                gid: alg.group_reasons_map[gid]
+                for gid in matching_groups if gid in alg.group_reasons_map
+            }
+            self.review_duplicate_groups()
 
     def shutting_down(self):
         if self.duplicate_finder.is_showing_duplicate_exemptions() or self.duplicate_finder.has_results():
