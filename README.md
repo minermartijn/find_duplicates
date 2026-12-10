@@ -1,63 +1,44 @@
-# calibre_plugins
-
-This is the official home for kiwidude's plugins for [calibre][calibre-url].
-
+# Find Duplicates Plugin (Fork)
+[![MobileRead][mobileread-image]][mobileread-url]
+[![History][changelog-image]][changelog-url] 
 [![License][license-image]][license-url]
+[![calibre Version][calibre-image]][calibre-url]
+[![Status][status-image]][status-image] 
 
-## Available Plugins
+> **Fork Notice:** This repository (`minermartijn/find_duplicates`) is a standalone fork extracted from the [`find_duplicates`](https://github.com/kiwidude68/calibre_plugins/tree/main/find_duplicates) plugin in Grant Drake's ([`kiwidude68`](https://github.com/kiwidude68)) [`calibre_plugins`](https://github.com/kiwidude68/calibre_plugins) repository, licensed under the GNU GPL v3 ([`LICENSE.md`](LICENSE.md)).
 
-The following plugins are maintained in this repository:
+## Overview
 
-| Plugin Name | Plugin Type | Details | Summary |
-| ----------- | ----------- | ------ | ------- |
-| Baen | Metadata | [README](baen/README.md) | Download metadata from [baen.com][baen-url]
-| Clipboard Search | UI | [README](clipboard_search/README.md) | Quickly search with clipboard contents
-| Count Pages | UI | [README](count_pages/README.md) | Estimate or download page counts
-| Cover Url | UI | [README](cover_url/README.md) | Scrape cover URL from Goodreads to a custom column
-| Extract ISBN | UI | [README](extract_isbn/README.md) | Scan book contents to try to extract an ISBN
-| Fantastic Fiction | Metadata | [README](fantastic_fiction/README.md) | Download metadata from [fantasticfiction.com][fantastic-fiction-url]
-| Fantastic Fiction Adults | Metadata | [README](fantastic_fiction_adults/README.md) | Download metadata from [ffadultsonly.com][fantastic-fiction-adults-url]
-| FictionDb | Metadata | [README](goodreads/README.md) | Download metadata from [fictiondb.com][fictiondb-url]
-| Find Duplicates | UI | [README](find_duplicates/README.md) | Find duplicate books within calibre
-| Generate Cover | UI | [README](generate_cover/README.md) | Generate custom covers for your books
-| Goodreads | Metadata | [README](goodreads/README.md) | Download metadata from [goodreads.com][goodreads-url]
-| Goodreads Sync | UI | [README](goodreads_sync/README.md) | Integrate your library with your [Goodreads][goodreads-url] account
-| Import List | UI | [README](import_list/README.md) | Importing lists of books from various sources
-| Manage Series | UI | [README](manage_series/README.md) | Adds a GUI for drag/drop reordering book series
-| Modify ePub | UI | [README](modify_epub/README.md) | Automate modifications to your ePub without conversions
-| Open With | UI | [README](open_with/README.md) | Launch external applications for your books or covers
-| Quality Check | UI | [README](quality_check/README.md) | Dozens of available tests for your book metadata quality
-| Quick Preferences | UI | [README](quick_preferences/README.md) | Quickly switch calibre settings via keyboard/menu
-| Ratings | UI | [README](ratings/README.md) | Download reviews/counts from Amazon & Goodreads
-| Reading List | UI | [README](reading_list/README.md) | Maintain lists of books that can sync to your devices
-| Resize Cover | UI | [README](resize_cover/README.md) | Resize cover images for books to configurable sizes
-| Search the Internet | UI | [README](search_the_internet/README.md) | Quickly search predefined or custom websites for a book
-| User Category | UI | [README](user_category/README.md) | Add or remove authors/series/tags/publishers to user categories
-| View Manager | UI | [README](view_manager/README.md) | Define your own easily switchable column views
-| Walk Search History | UI | [README](walk_search_history/README.md) | Menu and keyboard shortcuts to move through search history
+This Calibre plugin helps you identify duplicate authors, titles, formats, series, publishers, tags and identifiers in your Calibre libraries.
 
-## Contributions are Welcome
+- **Duplicate authors** are where you have multiple variants of an author due to spacing, punctuation, spelling differences or word order. e.g. Kevin Anderson / Kevin J. Anderson / Keven Anderson / Anderson, Kevin / Anderson Kevin / Bloggs, Joe & Anderson, Kevin
+- **Duplicate titles** are where you have multiple book entries with either the same or varying titles. e.g. Martian Way / The Martian Way / The Martian Way (2010) / The Martian Way and Other Stories
+- **Duplicate formats** are where the contents of a particular format like ePub are binary identical to another in your library
 
-To contribute to this repository, please refer to the
-[CONTRIBUTING.md][contributing-url] guide. For questions or comments, reach out
-via the [MobileRead calibre plugin forums](https://www.mobileread.com/forums/forumdisplay.php?f=237)
+For original documentation, see the [upstream Wiki](https://github.com/kiwidude68/calibre_plugins/wiki/Find-Duplicates).
 
-## Useful links
+## Building & Installing from This Standalone Fork
 
-See the `README.md` for each plugin for their respective MobileRead forum threads, in addition to the following:
+```bash
+python3 build.py
+calibre-customize -a "Find Duplicates.zip"
+```
 
-- [Kiwidude introduction to plugins](https://www.mobileread.com/forums/showthread.php?t=118680)
-- [Official calibre plugin tutorial](https://manual.calibre-ebook.com/creating_plugins.html)
-- [Official calibre plugin api](https://manual.calibre-ebook.com/plugins.html)
-- [MobileRead Development forums](https://www.mobileread.com/forums/forumdisplay.php?f=240)
+## Upstream Credits
 
-[license-image]: https://img.shields.io/badge/License-GPL-blue.svg
+Originally developed and maintained by Grant Drake (`kiwidude68`) at:
+- https://github.com/kiwidude68/calibre_plugins
+
+[mobileread-image]: https://img.shields.io/badge/MobileRead-Plugin%20Thread-blue?logo=data:image/x-icon;base64,AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAQAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAns32/zqT5v8SeeD/Enng/xJ54P8SeeD/LYvl/3+78v8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZazv/xJ54P8SeeD/Enng/zqT5v9Jm+n/HoLi/xJ54P8SeeD/OpPm/wAAAAAAAAAAAAAAAAAAAAAAAAAAzub7/xJ54P8SeeD/Enng/4/D9P/p6en/0tLS/8Tc8P8SeeD/Enng/xJ54P+Pw/T/AAAAAAAAAAAAAAAAAAAAAL3e+v8SeeD/Enng/xJ54P+93vr/Wlpa/zc3N/8AAAAAEnng/xJ54P8SeeD/f7vy/wAAAAAAAAAAAAAAAAAAAAAAAAAAHoLi/xJ54P8SeeD/T3+r/yQkJP9+jpz/Zazv/xJ54P8SeeD/Enng/73e+v8AAAAAAAAAAAAAAAAAAAAAz8Kt/66uof+Gj4L/ho+C/5SKb/+Vh2j/ho+C/4aPgv+Gj4L/ho+C/5OVgv+6qYP/yryi/wAAAAAAAAAAp5BW/6eQVv+nkFb/p5BW/6eQVv+nkFb/p5BW/6eQVv+nkFb/p5BW/6eQVv+nkFb/p5BW/6eQVv8AAAAA6ePb46eQVv+nkFb/p5BW/6eQVv+nkFb/xLWY/8/Crf/Pwq3/vq6N/7qogv+6qIL/uqiC/7qogv+nkFb/5uDW/+bg1v+nkFb/p5BW/6eQVv+nkFb/p5BW/+zn4f///////////8zMzP92dnb/VFRU/9nZ2f//////taJ5/8/Crf/m4Nb/p5BW/6eQVv+nkFb/p5BW/6eQVv/m4Nb////////////MzMz/k5OT/8zMzP/z8/P//////8S1mP/EtZj/5uDW/6eQVv+nkFb/p5BW/6eQVv+nkFb/oZ6Z/5OTk//m5ub/////////////////8/Pz/3Z2dv9xcHD/j4h7/9rRwf+nkFb/p5BW/6eQVv+nkFb/VVNP/8zMzP/z8/P/dnZ2/9nZ2f///////////5OTk//z8/P//////3Rxa//Pwq3/p5BW/6eQVv+nkFb/p5BW/2FgYP///////////76+vv/MzMz///////////+ioqL/oqKi/76+vv91b2X/z8Kt/6eQVv+nkFb/p5BW/6eQVv+JfWX/bGtq/4WFhf+FhYX//////////////////////76+vv++vr7/taJ5/8/Crf+nkFb/p5BW/6eQVv+nkFb/p5BW/8m7ov//////+Pb1/+bg1v/g2Mz/z8Kt/8/Crf+6qIL/uqiC/6eQVv/m4Nb/uqmD/7qpg/+nkFb/p5BW/6eQVv+nkFb/rZZh/7qpg/+/r43/z8Kt/8/Crf/m4NYd5uDWVQAAAAAAAAAA8A8AAOAHAADAAwAAwEMAAOADAADAAQAAgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAA==
+[mobileread-url]: https://www.mobileread.com/forums/showthread.php?t=131017
+
+[changelog-image]: https://img.shields.io/badge/History-CHANGELOG-blue.svg
+[changelog-url]: CHANGELOG.md
+
+[license-image]: https://img.shields.io/badge/License-GPL-yellow.svg
 [license-url]: LICENSE.md
 
-[calibre-url]: https://calibre-ebook.com/
-[baen-url]: https://www.baen.com/
-[fantastic-fiction-url]: https://www.fantasticfiction.com/
-[fantastic-fiction-adults-url]: https://www.ffadultsonly.com/
-[fictiondb-url]: https://www.fictiondb.com/
-[goodreads-url]: https://www.goodreads.com/
-[contributing-url]: CONTRIBUTING.md
+[calibre-image]: https://img.shields.io/badge/calibre-2.0.0-green
+[calibre-url]: https://www.calibre-ebook.com/
+
+[status-image]: https://img.shields.io/badge/Status-Stable-green
